@@ -1,18 +1,15 @@
 // src/pages/api/admin/pasaporte/[userId]/recompensa/marcar-entrega.js
 import { markRewardDelivered } from '@/lib/firebase/passportService';
 import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { requirePermission } from '../../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  const actor = await requirePermission(req, res, 'clientes.passport.manage');
+  if (!actor) return;
 
   const { userId } = req.query;
   if (!userId) {

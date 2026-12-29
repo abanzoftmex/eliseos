@@ -1,4 +1,5 @@
 import { updateAssignedPackage, getUserType } from '../../../../../../lib/firebase/packagesService';
+import { requirePermission } from '../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   const { id: userId, packageId } = req.query;
@@ -17,6 +18,9 @@ export default async function handler(req, res) {
       error: 'Método no permitido' 
     });
   }
+
+  const actor = await requirePermission(req, res, 'paquetes.assign');
+  if (!actor) return;
 
   try {
     const { fechaAsignacion, descuento } = req.body;

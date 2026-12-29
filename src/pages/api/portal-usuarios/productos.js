@@ -1,7 +1,9 @@
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from '../../../../lib/firebase';
 import { getSessionFromRequest } from '../../../../lib/portalAuth';
 import { getUserType } from '../../../../lib/firebase/packagesService';
+import { computeCargoFinancials } from '../../../../lib/finance/cargoPaymentUtils';
+import { resolveValidityDays } from '../../../utils/packageUtils';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -55,16 +57,18 @@ export default async function handler(req, res) {
     const misCompras = cargosSnap.docs
       .map((d) => {
         const data = d.data();
+        const fin = computeCargoFinancials(data);
         return {
           id: d.id,
           tipo: data.tipo || 'venta_pos',
           descripcion: data.descripcion || 'Compra en tienda',
           items: data.items || [],
-          monto: Number(data.monto || 0),
-          montoPagado: Number(data.montoPagado || data.totalValidado || 0),
+          monto: fin.montoOriginal,
+          montoPagado: fin.totalValidado,
+          saldoPendiente: fin.saldoPendiente,
           estatus: data.estatus || 'pendiente',
-          isPaid: data.isPaid || false,
-          paymentPendingValidation: data.paymentPendingValidation || false,
+          isPaid: Boolean(data.isPaid || data.estatus === 'pagado'),
+          paymentPendingValidation: Boolean(data.paymentPendingValidation),
           createdAt: serializeTimestamp(data.createdAt),
         };
       })
@@ -74,10 +78,37 @@ export default async function handler(req, res) {
         return db4 - da;
       });
 
-    const misPaquetes = paquetesSnap.docs.map((d) => {
-      const data = d.data();
+    const rawPaquetes = paquetesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const missingPkgIds = Array.from(
+      new Set(
+        rawPaquetes
+          .filter((p) => p.validityDays === undefined && p.idPaquete)
+          .map((p) => String(p.idPaquete))
+      )
+    );
+    const catalogValidityMap = {};
+    await Promise.all(
+      missingPkgIds.map(async (pkgId) => {
+        try {
+          const snap = await getDoc(doc(db, 'packages', pkgId));
+          if (snap.exists()) {
+            catalogValidityMap[pkgId] = resolveValidityDays(snap.data()?.validityDays);
+          }
+        } catch {
+          // Ignorar fallo individual
+        }
+      })
+    );
+
+    const misPaquetes = rawPaquetes.map((data) => {
+      const validityDays =
+        data.validityDays !== undefined
+          ? resolveValidityDays(data.validityDays)
+          : data.idPaquete && data.idPaquete in catalogValidityMap
+          ? catalogValidityMap[String(data.idPaquete)]
+          : null;
       return {
-        id: d.id,
+        id: data.id,
         idPaquete: data.idPaquete || null,
         nombre: data.nombre || 'Paquete',
         descripcion: data.descripcion || '',
@@ -87,6 +118,7 @@ export default async function handler(req, res) {
         descuento: data.descuento || null,
         status: data.status || null,
         activo: data.activo ?? null,
+        validityDays,
         numeroServicios: data.numeroServicios || 0,
         sessionsTaken: data.sessionsTaken ? data.sessionsTaken.length : 0,
         fechaAsignacion: serializeTimestamp(data.fechaAsignacion),

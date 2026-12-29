@@ -11,6 +11,7 @@ import {
   prepareDataForQuery,
 } from "@/modules/finanzas/utils/queryEnhancer";
 import { DIVISIONS } from "@/modules/finanzas/constants/divisions";
+import { requirePermission } from "../../../../lib/server/requirePermission";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY);
 
@@ -112,6 +113,9 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ message: "Method not allowed" });
   }
+
+  const actor = await requirePermission(req, res, "finanzas.analisisIA.view");
+  if (!actor) return;
 
   try {
     const { question } = req.body;

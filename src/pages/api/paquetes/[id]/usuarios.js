@@ -9,12 +9,16 @@ import {
   collectionGroup 
 } from 'firebase/firestore';
 import { db } from '../../../../../lib/firebase';
+import { requirePermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   // Solo permitir métodos GET
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
+
+  const actor = await requirePermission(req, res, 'paquetes.view');
+  if (!actor) return;
 
   try {
     const { id: packageId } = req.query;

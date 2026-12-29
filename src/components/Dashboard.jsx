@@ -33,6 +33,7 @@ import DirectorioFormModal from './DirectorioFormModal';
 import ClienteRegistroModal from './ClienteRegistroModal';
 import Breadcrumbs from './common/Breadcrumbs';
 import Layout from './layout/Layout';
+import { showWarningToast, showErrorToast } from '../utils/toast';
 
 const Dashboard = () => {
   const router = useRouter();
@@ -263,13 +264,9 @@ const Dashboard = () => {
     }
   };
 
-  // Handle cliente registration modal
+  // Unificación de alta: redirigir siempre al formulario único con credenciales obligatorias
   const handleOpenClienteModal = () => {
-    setIsClienteModalOpen(true);
-  };
-
-  const handleCloseClienteModal = () => {
-    setIsClienteModalOpen(false);
+    router.push('/clientes/nuevo');
   };
 
   // Handle sidebar navigation
@@ -397,7 +394,7 @@ const Dashboard = () => {
     // Validar el paso actual antes de avanzar
     if (!validateStep(currentStep)) {
       const missingFields = getMissingFields(currentStep);
-      alert(`Por favor completa los siguientes campos obligatorios:\n\n${missingFields.join('\n')}`);
+      showWarningToast(`Por favor completa los siguientes campos obligatorios:\n\n${missingFields.join('\n')}`);
       return;
     }
     
@@ -415,7 +412,7 @@ const Dashboard = () => {
   const saveConsulta = async (status) => {
     // Validación básica
     if (!historiaClinica.motivoConsulta.trim() && status === 'finalizado') {
-      alert('Por favor completa el motivo de consulta antes de finalizar');
+      showWarningToast('Por favor completa el motivo de consulta antes de finalizar');
       return;
     }
 
@@ -473,7 +470,7 @@ const Dashboard = () => {
       
     } catch (error) {
       console.error('Error saving consulta:', error);
-      alert(`Error al guardar la consulta: ${error.message}`);
+      showErrorToast(`Error al guardar la consulta: ${error.message}`);
     } finally {
       setConsultaLoading(false);
     }
@@ -1373,12 +1370,6 @@ const Dashboard = () => {
           isOpen={isModalOpen}
           onClose={handleCloseModal}
           onSuccess={handleDirectorSuccess}
-        />
-        
-        <ClienteRegistroModal
-          isOpen={isClienteModalOpen}
-          onClose={handleCloseClienteModal}
-          onSuccess={handleClientSuccess}
         />
     </Layout>
   );

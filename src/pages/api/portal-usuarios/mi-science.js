@@ -29,12 +29,6 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Usuario no encontrado' });
     }
 
-    const sucursalIds = Array.isArray(userData.sucursales)
-      ? userData.sucursales
-      : userData.sucursal
-        ? [userData.sucursal]
-        : [];
-
     // Obtener todas las clases activas (no canceladas)
     let clases = [];
     try {
@@ -49,52 +43,22 @@ export default async function handler(req, res) {
         .filter(c => c.status !== 'cancelada');
     }
 
-    // Filtrar: 
-    // 1. Clases grupales (maxParticipantes > 1) de sus sucursales
+    // Filtrar:
+    // 1. Clases grupales (maxParticipantes > 1) disponibles en el gimnasio
     // 2. O clases agendadas específicamente para este usuario (clienteAsignado == session.userId)
-    const clasesFiltradas = clases.filter(c => {
-      const isMySpecificClass = c.clienteAsignado === session.userId;
-      const isGroupClass = (c.maxParticipantes ?? 0) > 1;
-      
-      if (isMySpecificClass) return true;
-      if (isGroupClass) {
-        if (sucursalIds.length > 0 && !sucursalIds.includes(c.sucursal)) return false;
-        return true;
-      }
-      return false;
-    });
-
-    // Resolver nombres de sucursales
-    const sucursalMap = {};
-    const idsParaResolver = [...new Set(clasesFiltradas.map(c => c.sucursal).filter(Boolean))];
-
-    await Promise.all(
-      idsParaResolver.map(async (id) => {
-        const snap = await getDoc(doc(db, 'sucursales', String(id)));
-        sucursalMap[id] = snap.exists() ? snap.data().name : id;
+    const clasesFiltradas = clases
+      .filter(c => {
+        const isMySpecificClass = c.clienteAsignado === session.userId;
+        const isGroupClass = (c.maxParticipantes ?? 0) > 1;
+        return isMySpecificClass || isGroupClass;
       })
-    );
-
-    // Agrupar por sucursal
-    const grouped = {};
-    for (const clase of clasesFiltradas) {
-      const sId = clase.sucursal || 'general';
-      if (!grouped[sId]) {
-        grouped[sId] = {
-          id: sId,
-          name: sId === 'general' ? 'Mis Sesiones Agendadas' : (sucursalMap[sId] || sId),
-          clases: [],
-        };
-      }
-      // Limpiar campos innecesarios / serializar timestamps
-      grouped[sId].clases.push({
+      .map(clase => ({
         id: clase.id,
         nombre: clase.nombre || '',
         descripcion: clase.descripcion || '',
         tipo: clase.tipo || 'grupal',
         instructor: clase.instructor || '',
         ubicacion: clase.ubicacion || '',
-        sucursal: clase.sucursal || '',
         maxParticipantes: clase.maxParticipantes ?? null,
         participantesActuales: clase.participantesActuales ?? 0,
         duracion: clase.duracion ?? 60,
@@ -106,17 +70,12 @@ export default async function handler(req, res) {
         horaEspecifica: clase.horaEspecifica || null,
         fechasEspecificas: clase.fechasEspecificas || [],
         imageUrl: clase.imageUrl || null,
-      });
-    }
-
-    // Ordenar clases por nombre dentro de cada sucursal
-    for (const g of Object.values(grouped)) {
-      g.clases.sort((a, b) => a.nombre.localeCompare(b.nombre));
-    }
+      }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
 
     return res.status(200).json({
       ok: true,
-      sucursales: Object.values(grouped).sort((a, b) => a.name.localeCompare(b.name)),
+      clases: clasesFiltradas,
     });
   } catch (error) {
     console.error('Error en mi-science:', error);

@@ -20,8 +20,8 @@ import {
 
 import ViewToggle from '../../components/common/ViewToggle';
 import useViewStore from '../../store/viewStore';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 import DayActivitiesSidePanel from '../../components/classes/DayActivitiesSidePanel';
+import { confirmDialog } from '../../utils/dialogs';
 import { 
   getClasses, 
   deleteClass,
@@ -48,15 +48,6 @@ function ClasesPage() {
     };
   const router = useRouter();
   const { viewMode } = useViewStore();
-  const selectedSucursal = useSucursalStore((state) => state.selectedSucursal);
-  const sucursales = useSucursalStore((state) => state.sucursales);
-
-  // Función para obtener el nombre de la sucursal
-  const getSucursalName = (sucursalId) => {
-    if (!sucursalId) return 'Sin sucursal';
-    const sucursal = sucursales.find(s => s.id === sucursalId);
-    return sucursal ? sucursal.name : sucursalId;
-  };
 
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -300,7 +291,7 @@ function ClasesPage() {
     setSelectedDateForActivities(null);
   };
 
-  // Filtrar clases por término de búsqueda y sucursal
+  // Filtrar clases por término de búsqueda
   const filteredClasses = useMemo(() => {
     return classes.filter(cls => {
       // Filtro por búsqueda
@@ -309,15 +300,9 @@ function ClasesPage() {
         cls.instructor.toLowerCase().includes(searchTerm.toLowerCase()) ||
         cls.ubicacion.toLowerCase().includes(searchTerm.toLowerCase());
       
-      // Filtro por sucursal
-      const matchesSucursal = 
-        selectedSucursal === ALL_SUCURSALES_ID || 
-        cls.sucursal === selectedSucursal ||
-        (!cls.sucursal && selectedSucursal === ALL_SUCURSALES_ID);
-      
-      return matchesSearch && matchesSucursal;
+      return matchesSearch;
     });
-  }, [classes, searchTerm, selectedSucursal]);
+  }, [classes, searchTerm]);
 
   // Calcular paginación
   const totalPages = Math.ceil(filteredClasses.length / itemsPerPage);
@@ -653,12 +638,6 @@ function ClasesPage() {
                         </span>
                       </div>
                     </div>
-
-                    {/* Fila 4: Sucursal */}
-                    <div className="flex items-center">
-                      <FontAwesomeIcon icon={faMapMarkerAlt} className="w-5 h-5 mr-2 text-emerald-500 flex-shrink-0" />
-                      <span className="text-sm font-bold text-emerald-700">{getSucursalName(cls.sucursal)}</span>
-                    </div>
                   </div>
                 </div>
 
@@ -715,8 +694,14 @@ function ClasesPage() {
                     {/* Eliminar */}
                     <div className="relative group">
                       <button
-                        onClick={() => {
-                          if (window.confirm(`¿Estás seguro de que quieres eliminar la clase \"${cls.nombre}\"?`)) {
+                        onClick={async () => {
+                          const confirmed = await confirmDialog({
+                            title: '¿Eliminar clase?',
+                            description: `¿Estás seguro de que quieres eliminar la clase "${cls.nombre}"?`,
+                            confirmText: 'Eliminar',
+                            variant: 'destructive',
+                          });
+                          if (confirmed) {
                             handleDeleteClass(cls.id);
                           }
                         }}
@@ -761,9 +746,6 @@ function ClasesPage() {
                     </th>
                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Ubicación
-                    </th>
-                    <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Sucursal
                     </th>
                     <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Precio
@@ -832,11 +814,6 @@ function ClasesPage() {
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-900">
-                          {getSucursalName(cls.sucursal)}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm font-medium text-cyan-600">
                           {formatPrice(cls.precio)}
                         </div>
@@ -890,8 +867,14 @@ function ClasesPage() {
 
                           {/* Eliminar */}
                           <button
-                            onClick={() => {
-                              if (window.confirm(`¿Estás seguro de que quieres eliminar la clase \"${cls.nombre}\"?`)) {
+                            onClick={async () => {
+                              const confirmed = await confirmDialog({
+                                title: '¿Eliminar clase?',
+                                description: `¿Estás seguro de que quieres eliminar la clase "${cls.nombre}"?`,
+                                confirmText: 'Eliminar',
+                                variant: 'destructive',
+                              });
+                              if (confirmed) {
                                 handleDeleteClass(cls.id);
                               }
                             }}
@@ -973,8 +956,14 @@ function ClasesPage() {
         allClasses={filteredClasses}
         onView={(clase) => router.push(`/clases/${clase.id}`)}
         onEdit={(clase) => router.push(`/clases/editar/${clase.id}`)}
-        onDelete={(clase) => {
-          if (window.confirm(`¿Estás seguro de que quieres eliminar la clase "${clase.nombre}"?`)) {
+        onDelete={async (clase) => {
+          const confirmed = await confirmDialog({
+            title: '¿Eliminar clase?',
+            description: `¿Estás seguro de que quieres eliminar la clase "${clase.nombre}"?`,
+            confirmText: 'Eliminar',
+            variant: 'destructive',
+          });
+          if (confirmed) {
             handleDeleteClass(clase.id);
           }
         }}

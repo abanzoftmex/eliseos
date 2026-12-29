@@ -1,75 +1,47 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { onAuthStateChanged, signOut, updatePassword as firebaseUpdatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
-import { auth, db } from "../firebase/firebaseConfig";
+import React, { createContext, useContext } from 'react';
 import {
-  getUserRole,
-  hasPermission,
-  getRolePermissions,
-  canAccessRoute,
-  ROLES,
-  loadRolePermissionsFromFirestore,
-} from "../services/roleService";
-import useAuthStore from "../../../store/authStore";
+  signOut,
+  updatePassword as firebaseUpdatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+} from 'firebase/auth';
+import { auth } from '../firebase/firebaseConfig';
+import { ROLES, getRolePermissions } from '../services/roleService';
+import useAuthStore from '../../../store/authStore';
+import {
+  hasEffectivePermission,
+  hasAnyEffectivePermission,
+  getRequiredPermissionsForRoute,
+} from '../../../../lib/permissions/resolver';
 
 const AuthContext = createContext({});
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
-    throw new Error("useAuth must be used within a Finanzas AuthProvider");
+    throw new Error('useAuth must be used within a Finanzas AuthProvider');
   }
   return context;
 };
 
+/**
+ * AuthProvider unificado del módulo Finanzas.
+ * Consume los permisos efectivos reales desde `useAuthStore` (hidratado por /api/auth/session).
+ * FAIL-CLOSED: nunca concede rol admin por defecto ante ausencia o error.
+ */
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(auth.currentUser);
-  const [userRole, setUserRoleState] = useState(null);
-  const [roleLoading, setRoleLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const authStoreUser = useAuthStore((state) => state.currentUser);
-  const authStoreRole = useAuthStore((state) => state.userRole);
-
-  const loadUserRole = async (userId) => {
-    if (!userId) {
-      setUserRoleState(null);
-      return;
-    }
-    setRoleLoading(true);
-    try {
-      if (authStoreRole === 'admin') {
-        setUserRoleState(ROLES.ADMIN);
-        return;
-      }
-      const role = await getUserRole(userId);
-      await loadRolePermissionsFromFirestore();
-      setUserRoleState(role || ROLES.ADMIN);
-    } catch (error) {
-      console.error("Error loading user role in Finanzas AuthProvider:", error);
-      setUserRoleState(ROLES.ADMIN);
-    } finally {
-      setRoleLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setLoading(false);
-      if (firebaseUser) {
-        loadUserRole(firebaseUser.uid);
-      } else {
-        setUserRoleState(null);
-      }
-    });
-
-    return unsubscribe;
-  }, []);
+  const currentUser = useAuthStore((state) => state.currentUser);
+  const userRole = useAuthStore((state) => state.userRole);
+  const isMaster = useAuthStore((state) => state.isMaster);
+  const permissions = useAuthStore((state) => state.permissions);
+  const storeLogout = useAuthStore((state) => state.logout);
+  const hasHydrated = useAuthStore((state) => state.hasHydrated);
+  const sessionVerified = useAuthStore((state) => state.sessionVerified);
 
   const logout = async () => {
     try {
-      await signOut(auth);
-      setUser(null);
-      setUserRoleState(null);
+      await signOut(auth).catch(() => {});
+      storeLogout();
       return { success: true };
     } catch (error) {
       return { success: false, error: error.message };
@@ -77,41 +49,46 @@ export const AuthProvider = ({ children }) => {
   };
 
   const updatePassword = async (currentPassword, newPassword) => {
-    const currentUser = auth.currentUser || user;
-    if (!currentUser) {
-      throw new Error("No hay un usuario autenticado");
+    const fbUser = auth.currentUser;
+    if (!fbUser) {
+      throw new Error('No hay un usuario autenticado');
     }
     if (currentPassword) {
-      const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
-      await reauthenticateWithCredential(currentUser, credential);
+      const credential = EmailAuthProvider.credential(fbUser.email, currentPassword);
+      await reauthenticateWithCredential(fbUser, credential);
     }
-    await firebaseUpdatePassword(currentUser, newPassword);
+    await firebaseUpdatePassword(fbUser, newPassword);
     return { success: true };
   };
 
   const checkPermission = (permission) => {
-    if (userRole === ROLES.ADMIN || userRole === ROLES.ADMINISTRATIVO || authStoreRole === 'admin') {
-      return true;
-    }
-    return hasPermission(userRole, permission);
+    if (isMaster === true) return true;
+    return hasEffectivePermission(permissions || {}, permission, false);
   };
 
   const getUserPermissions = () => {
-    return getRolePermissions(userRole || ROLES.ADMIN);
+    if (isMaster === true) {
+      return getRolePermissions(ROLES.ADMIN);
+    }
+    return permissions || {};
   };
 
   const canUserAccessRoute = (routePath) => {
-    if (userRole === ROLES.ADMIN || authStoreRole === 'admin') {
-      return true;
-    }
-    return canAccessRoute(userRole, routePath);
+    if (isMaster === true) return true;
+    const required = getRequiredPermissionsForRoute(routePath);
+    if (required === null) return true;
+    if (required.length === 0) return true;
+    if (required.includes('__deny__')) return false;
+    return hasAnyEffectivePermission(permissions || {}, required, false);
   };
 
   const value = {
-    user: user || authStoreUser,
-    userRole: userRole || authStoreRole || ROLES.ADMIN,
-    roleLoading,
-    loading,
+    user: currentUser || auth.currentUser,
+    userRole: currentUser?.role || userRole || null,
+    isMaster,
+    permissions: permissions || {},
+    roleLoading: !hasHydrated || !sessionVerified,
+    loading: !hasHydrated || !sessionVerified,
     logout,
     updatePassword,
     checkPermission,
@@ -124,4 +101,3 @@ export const AuthProvider = ({ children }) => {
 };
 
 export default AuthProvider;
-

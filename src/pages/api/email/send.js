@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { requireAuth } from "../../../../lib/server/requirePermission";
 
 // We expect NEXT_PUBLIC_RESEND_API_KEY or RESEND_API_KEY set in the environment
 const apiKey =
@@ -25,6 +26,9 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
+
+  const actor = await requireAuth(req, res);
+  if (!actor) return;
 
   if (!resend) {
     return res

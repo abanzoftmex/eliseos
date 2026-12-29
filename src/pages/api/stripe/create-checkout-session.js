@@ -3,7 +3,6 @@ import { doc, getDoc, getDocs, collection, query, orderBy, setDoc, serverTimesta
 import { db } from '../../../../lib/firebase';
 import { getSessionFromRequest } from '../../../../lib/portalAuth';
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'https://eliseos.mx';
 
 /**
@@ -24,6 +23,15 @@ export default async function handler(req, res) {
     if (!session?.userId) {
       return res.status(401).json({ error: 'Sesión no válida' });
     }
+
+    const stripeKey = process.env.STRIPE_SECRET_KEY;
+    if (!stripeKey) {
+      return res.status(503).json({
+        error: 'El pago en línea con tarjeta no está disponible en este momento. Puedes reportar tu comprobante de pago.',
+        stripeAvailable: false,
+      });
+    }
+    const stripe = new Stripe(stripeKey);
 
     // Determine user type
     let userType = 'cliente';

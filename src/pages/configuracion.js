@@ -7,6 +7,7 @@ import { db, auth } from '../../lib/firebase';
 import { collection, getDocs, query, orderBy, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { showSuccessToast, showErrorToast } from '../utils/toast';
+import { confirmDialog } from '../utils/dialogs';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faUsers,
@@ -31,7 +32,7 @@ import {
 
 function Configuracion() {
   const router = useRouter();
-  const { isAdmin, hasAccess } = useAuthStore();
+  const { isAdmin, hasAccess, isMaster } = useAuthStore();
   const [usuarios, setUsuarios] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -65,13 +66,13 @@ function Configuracion() {
   const cargarUsuarios = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, 'users'), orderBy('fechaCreacion', 'desc'));
-      const querySnapshot = await getDocs(q);
-      const usuariosData = querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setUsuarios(usuariosData);
+      const response = await fetch('/api/obtener-usuarios');
+      const data = await response.json();
+      if (response.ok && data.success) {
+        setUsuarios(data.usuarios || []);
+      } else {
+        setUsuarios([]);
+      }
     } catch (error) {
       console.error('Error al cargar usuarios:', error);
     } finally {
@@ -89,7 +90,13 @@ function Configuracion() {
     const nuevoEstado = usuario.activo === false;
     const accion = nuevoEstado ? 'activar' : 'desactivar';
 
-    if (!confirm(`¿Estás seguro de que deseas ${accion} al usuario "${usuario.nombre}"?`)) {
+    const confirmed = await confirmDialog({
+      title: `¿${nuevoEstado ? 'Activar' : 'Desactivar'} usuario?`,
+      description: `¿Estás seguro de que deseas ${accion} al usuario "${usuario.nombre}"?`,
+      confirmText: nuevoEstado ? 'Activar' : 'Desactivar',
+      variant: nuevoEstado ? 'default' : 'warning',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -101,11 +108,9 @@ function Configuracion() {
         body: JSON.stringify({ activo: nuevoEstado }),
       });
 
-      if (!response.ok) {
-        await updateDoc(doc(db, 'users', usuario.id), {
-          activo: nuevoEstado,
-          actualizadoEl: new Date().toISOString(),
-        });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || `No se pudo ${accion} al usuario.`);
       }
 
       setUsuarios(prev => prev.map(u => u.id === usuario.id ? { ...u, activo: nuevoEstado } : u));
@@ -127,17 +132,9 @@ function Configuracion() {
         body: JSON.stringify({ rol: nuevoRol }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.success) {
-        const roleFinanciero = nuevoRol === 'admin' ? 'administrativo' : (['coach', 'staff'].includes(nuevoRol) ? 'operativo' : 'personal');
-        const sistemas = nuevoRol === 'admin' ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'];
-
-        await updateDoc(doc(db, 'users', userId), {
-          rol: nuevoRol,
-          role: roleFinanciero,
-          sistemas,
-          actualizadoEl: new Date().toISOString(),
-        });
+        throw new Error(data.error || 'No se pudo actualizar el rol del usuario.');
       }
 
       const roleFinanciero = nuevoRol === 'admin' ? 'administrativo' : (['coach', 'staff'].includes(nuevoRol) ? 'operativo' : 'personal');
@@ -153,7 +150,13 @@ function Configuracion() {
   // Restablecer contraseña
   const handleResetPassword = async (usuario) => {
     setActiveMenuId(null);
-    if (!confirm(`¿Enviar correo de recuperación de contraseña a "${usuario.email}"?`)) {
+    const confirmed = await confirmDialog({
+      title: '¿Enviar correo de recuperación?',
+      description: `¿Enviar correo de recuperación de contraseña a "${usuario.email}"?`,
+      confirmText: 'Enviar correo',
+      variant: 'info',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -173,12 +176,23 @@ function Configuracion() {
   const handleDeleteUser = async (usuario) => {
     setActiveMenuId(null);
 
-    const esAdmin = usuario.rol === 'admin' || usuario.email === 'admin@eliseos.mx';
+    if (usuario.isMaster === true) {
+      showErrorToast('No es posible eliminar una cuenta MASTER.');
+      return;
+    }
+
+    const esAdmin = usuario.rol === 'admin';
     const advertencia = esAdmin
       ? `ADVERTENCIA: "${usuario.nombre}" tiene rol de Administrador. ¿Realmente deseas eliminar su cuenta y accesos?`
       : `¿Estás seguro de que deseas eliminar permanentemente a "${usuario.nombre}"? Esta acción no se puede deshacer.`;
 
-    if (!confirm(advertencia)) {
+    const confirmed = await confirmDialog({
+      title: esAdmin ? '¿Eliminar administrador?' : '¿Eliminar usuario?',
+      description: advertencia,
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -422,8 +436,13 @@ function Configuracion() {
                           <td className="px-6 py-4 whitespace-nowrap">
                             <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${rolBadge.color}`}>
                               <FontAwesomeIcon icon={rolBadge.icon} className="w-3.5 h-3.5" />
-                              {rolBadge.label}
+                              {usuario.isMaster ? 'MASTER' : rolBadge.label}
                             </span>
+                            {usuario.isMaster && (
+                              <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#c2ef03] text-[#1c4040]">
+                                Protegida
+                              </span>
+                            )}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
                             <div className="flex items-center gap-2 text-sm text-gray-600">
@@ -473,35 +492,39 @@ function Configuracion() {
                                   </div>
 
                                   <div className="py-1">
-                                    {/* Editar Rol */}
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveMenuId(null);
-                                        setEditingUser(usuario);
-                                      }}
-                                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#e8f2f2]/60 hover:text-[#1c4040] flex items-center gap-2.5 transition-colors"
-                                    >
-                                      <FontAwesomeIcon icon={faEdit} className="w-3.5 h-3.5 text-[#1c4040]" />
-                                      <span>Editar Rol</span>
-                                    </button>
+                                    {/* Editar Rol (bloqueado para MASTER) */}
+                                    {!usuario.isMaster && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setActiveMenuId(null);
+                                          setEditingUser(usuario);
+                                        }}
+                                        className="w-full px-3.5 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#e8f2f2]/60 hover:text-[#1c4040] flex items-center gap-2.5 transition-colors"
+                                      >
+                                        <FontAwesomeIcon icon={faEdit} className="w-3.5 h-3.5 text-[#1c4040]" />
+                                        <span>Editar Rol</span>
+                                      </button>
+                                    )}
 
-                                    {/* Activar / Desactivar */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleActivo(usuario)}
-                                      className={`w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 transition-colors ${
-                                        usuario.activo !== false
-                                          ? 'text-amber-700 hover:bg-amber-50'
-                                          : 'text-emerald-700 hover:bg-emerald-50'
-                                      }`}
-                                    >
-                                      <FontAwesomeIcon
-                                        icon={usuario.activo !== false ? faTimesCircle : faCheckCircle}
-                                        className="w-3.5 h-3.5"
-                                      />
-                                      <span>{usuario.activo !== false ? 'Desactivar Usuario' : 'Activar Usuario'}</span>
-                                    </button>
+                                    {/* Activar / Desactivar (bloqueado para MASTER) */}
+                                    {!usuario.isMaster && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleActivo(usuario)}
+                                        className={`w-full px-3.5 py-2 text-left text-xs font-medium flex items-center gap-2.5 transition-colors ${
+                                          usuario.activo !== false
+                                            ? 'text-amber-700 hover:bg-amber-50'
+                                            : 'text-emerald-700 hover:bg-emerald-50'
+                                        }`}
+                                      >
+                                        <FontAwesomeIcon
+                                          icon={usuario.activo !== false ? faTimesCircle : faCheckCircle}
+                                          className="w-3.5 h-3.5"
+                                        />
+                                        <span>{usuario.activo !== false ? 'Desactivar Usuario' : 'Activar Usuario'}</span>
+                                      </button>
+                                    )}
 
                                     {/* Restablecer Contraseña */}
                                     <button
@@ -514,17 +537,24 @@ function Configuracion() {
                                     </button>
                                   </div>
 
-                                  <div className="py-1">
-                                    {/* Eliminar */}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteUser(usuario)}
-                                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 flex items-center gap-2.5 transition-colors"
-                                    >
-                                      <FontAwesomeIcon icon={faTrash} className="w-3.5 h-3.5 text-red-500" />
-                                      <span>Eliminar Acceso</span>
-                                    </button>
-                                  </div>
+                                  {!usuario.isMaster && (
+                                    <div className="py-1">
+                                      {/* Eliminar */}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteUser(usuario)}
+                                        className="w-full px-3.5 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 flex items-center gap-2.5 transition-colors"
+                                      >
+                                        <FontAwesomeIcon icon={faTrash} className="w-3.5 h-3.5 text-red-500" />
+                                        <span>Eliminar Acceso</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                  {usuario.isMaster && (
+                                    <div className="px-3.5 py-2 text-[11px] leading-snug text-gray-500 bg-gray-50 whitespace-normal break-words">
+                                      Cuenta MASTER protegida: no se puede degradar, desactivar ni eliminar.
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -548,7 +578,7 @@ function Configuracion() {
             </div>
             <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-4 gap-4">
               {[
-                { rol: 'admin', permisos: ['Dashboard', 'Personal Interno', 'Miembros', 'Paquetes', 'Configuración', 'Sucursales'] },
+                { rol: 'admin', permisos: ['Dashboard', 'Personal Interno', 'Miembros', 'Paquetes', 'Configuración'] },
                 { rol: 'medico', permisos: ['Dashboard', 'Personal Interno', 'Miembros', 'Actividades'] },
                 { rol: 'asistente', permisos: ['Dashboard', 'Miembros', 'Actividades'] },
                 { rol: 'invitado', permisos: ['Dashboard'] }
@@ -606,7 +636,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin'] // Solo administradores pueden acceder a configuración
+      requiredPermission: 'configuracion.view',
     }
   };
 }

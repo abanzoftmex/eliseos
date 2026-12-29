@@ -2,7 +2,7 @@ import React from 'react';
 import { useRouter } from 'next/router';
 import DirectorioForm from '../../../components/DirectorioForm';
 
-export default function EditarDirectorio({ profesional }) {
+export default function EditarDirectorio({ profesional, accountSummary }) {
   const router = useRouter();
 
   if (router.isFallback) {
@@ -32,21 +32,20 @@ export default function EditarDirectorio({ profesional }) {
     );
   }
 
-  return <DirectorioForm profesional={profesional} mode="edit" />;
+  return <DirectorioForm profesional={profesional} mode="edit" accountSummary={accountSummary} />;
 }
 
 export async function getServerSideProps(context) {
   const { id } = context.params;
 
   try {
-    // Importar Firebase directamente para acceso desde el servidor
-    const { db } = await import('../../../../lib/firebase');
-    const { doc, getDoc } = await import('firebase/firestore');
+    const { adminDb } = await import('../../../core/firebase/admin');
+    const { isVerifiedMasterIdentity } = await import('../../../../lib/server/masterAccounts');
+    const { resolveEffectivePermissions } = await import('../../../../lib/permissions/resolver');
 
-    const profesionalRef = doc(db, 'directorio', id);
-    const profesionalSnap = await getDoc(profesionalRef);
+    const profesionalSnap = await adminDb.collection('directorio').doc(id).get();
 
-    if (!profesionalSnap.exists()) {
+    if (!profesionalSnap.exists) {
       return {
         redirect: {
           destination: '/directorio',
@@ -60,6 +59,23 @@ export async function getServerSideProps(context) {
       ...profesionalSnap.data()
     };
 
+    let accountSummary = null;
+    if (profesionalData.userId) {
+      const userSnap = await adminDb.collection('users').doc(profesionalData.userId).get();
+      if (userSnap.exists) {
+        const uDoc = userSnap.data() || {};
+        const isMaster = uDoc.isMaster === true && isVerifiedMasterIdentity(profesionalData.userId, uDoc.email);
+        accountSummary = {
+          uid: profesionalData.userId,
+          email: uDoc.email || profesionalData.email || '',
+          activo: uDoc.activo !== false,
+          isMaster,
+          permissionTemplate: uDoc.permissionTemplate || null,
+          permissions: resolveEffectivePermissions({ userDoc: uDoc, isMaster }),
+        };
+      }
+    }
+
     return {
       props: {
         title: `Editar ${profesionalData.nombre} ${profesionalData.apellidoPaterno} - Elíseos Box & Fitness`,
@@ -71,8 +87,9 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin'],
-        profesional: profesionalData
+        requiredPermission: 'directorio.edit',
+        profesional: profesionalData,
+        accountSummary
       }
     };
   } catch (error) {

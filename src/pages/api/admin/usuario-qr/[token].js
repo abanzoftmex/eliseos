@@ -3,6 +3,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../../../lib/firebase';
 import { getPortalDashboardData } from '../../../../../lib/portalAuth';
+import { requirePermission } from '../../../../../lib/server/requirePermission';
 
 async function getRecentAccesos(userId, n = 2) {
   try {
@@ -47,6 +48,9 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
+
+  const actor = await requirePermission(req, res, 'accesos.qr.validate');
+  if (!actor) return;
 
   const { token } = req.query;
   if (!token) return res.status(400).json({ error: 'Token requerido' });

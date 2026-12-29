@@ -6,6 +6,7 @@
 
 import { db } from '../../../../lib/firebase';
 import { collection, getDocs, getCountFromServer } from 'firebase/firestore';
+import { requirePermission } from '../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -14,6 +15,9 @@ export default async function handler(req, res) {
       error: 'Método no permitido'
     });
   }
+
+  const actor = await requirePermission(req, res, 'finanzas.configuracion.manage');
+  if (!actor) return;
 
   try {
     const { type = 'all' } = req.body || {};

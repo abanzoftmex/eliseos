@@ -1,12 +1,16 @@
 import { 
   removeUserFromClass
 } from '../../../../../../lib/firebase/classesService';
+import { requirePermission } from '../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   // Solo permitir métodos DELETE
   if (req.method !== 'DELETE') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
+
+  const actor = await requirePermission(req, res, 'clases.enrollments.manage');
+  if (!actor) return;
 
   try {
     const { id: classId, assignmentId } = req.query;

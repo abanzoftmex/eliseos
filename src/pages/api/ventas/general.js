@@ -1,5 +1,6 @@
 import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth';
 
 /**
  * GET /api/ventas/general
@@ -42,27 +43,16 @@ export default async function handler(req, res) {
     });
   }
 
-  // Validar API Key
-  const apiKey = req.headers['x-api-key'];
-  const expectedKey = process.env.NEXT_PUBLIC_SCIENCE_CHAGO_API_KEY || 'science-chago-api-integration-key-2026';
-  
-  if (apiKey !== expectedKey) {
-    return res.status(401).json({ 
-      success: false, 
-      error: 'API key inválida o faltante' 
-    });
+  // Validar API Key (fail-closed)
+  if (!requireIntegrationApiKey(req, res)) {
+    return;
   }
 
   try {
-    const { startDate, endDate, sucursalId } = req.query;
+    const { startDate, endDate } = req.query;
 
     // Construir query
-    let constraints = [orderBy('createdAt', 'desc')];
-    
-    // Filtro por sucursal
-    if (sucursalId && sucursalId !== 'Todas') {
-      constraints.unshift(where('sucursalId', '==', sucursalId));
-    }
+    const constraints = [orderBy('createdAt', 'desc')];
 
     const ventasRef = collection(db, 'ventas');
     const q = query(ventasRef, ...constraints);
@@ -133,8 +123,7 @@ export default async function handler(req, res) {
       },
       filtros: {
         startDate: startDate || null,
-        endDate: endDate || null,
-        sucursalId: sucursalId || null
+        endDate: endDate || null
       }
     });
 

@@ -1,17 +1,14 @@
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../../../lib/firebase';
+import { requirePermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole  = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  const actor = await requirePermission(req, res, 'clases.attendance.manage');
+  if (!actor) return;
 
   const { userId, assignmentId, status, collectionName = 'clientes' } = req.body;
 
@@ -25,7 +22,8 @@ export default async function handler(req, res) {
     await updateDoc(assignmentRef, {
       estado: status,
       asistenciaMarcadaAt: serverTimestamp(),
-      asistenciaMarcadaPor: authRole,
+      asistenciaMarcadaPor: actor.nombre || actor.email,
+      asistenciaMarcadaPorUid: actor.uid,
       updatedAt: serverTimestamp()
     });
 

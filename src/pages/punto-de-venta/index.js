@@ -26,19 +26,11 @@ import usePosStore from '../../store/posStore';
 import { getProductos, getAllProductosInventario, updateProducto } from '../../../lib/firebase/productosService';
 import { createVenta } from '../../../lib/firebase/salesService';
 import { createCargo } from '../../../lib/firebase/cargosService';
-import { createIngresoInScienceChago, generateTransactionExternalId, inicializarCategorias } from '../../../lib/scienceChago';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { db } from '../../../lib/firebase';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 import toast from 'react-hot-toast';
 import { jsPDF } from "jspdf";
 
 export default function PuntoDeVentaPage() {
     const router = useRouter();
-    const selectedSucursal = useSucursalStore((state) => state.selectedSucursal);
-    const sucursales = useSucursalStore((state) => state.sucursales);
-    const setSucursal = useSucursalStore((state) => state.setSucursal);
-    const setSucursales = useSucursalStore((state) => state.setSucursales);
     const [productos, setProductos] = useState([]);
     const [inventarios, setInventarios] = useState({});
     const [loading, setLoading] = useState(true);
@@ -51,57 +43,16 @@ export default function PuntoDeVentaPage() {
     const [isProcessing, setIsProcessing] = useState(false);
     const [selectedType, setSelectedType] = useState('Todos');
     const [showCart, setShowCart] = useState(true);
-    const [showBranchModal, setShowBranchModal] = useState(false);
     const { viewMode, setViewMode } = usePosStore();
 
     // Obtener tipos únicos de productos
     const productTypes = ['Todos', ...new Set(productos.map(p => p.tipo).filter(Boolean))];
-
-    // Cargar Sucursales (Ya que POS no usa el Layout/Sidebar que normalmente las carga)
-    useEffect(() => {
-        const fetchSucursales = async () => {
-            try {
-                const q = query(collection(db, 'sucursales'), orderBy('name'));
-                const querySnapshot = await getDocs(q);
-                const sucursalesData = querySnapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data()
-                }));
-
-                if (sucursalesData.length > 0) {
-                    setSucursales(sucursalesData);
-                }
-            } catch (error) {
-                console.error('Error fetching sucursales:', error);
-                toast.error('Error al cargar sucursales');
-            }
-        };
-
-        fetchSucursales();
-    }, [setSucursales]);
-
-    // Forzar selección de sucursal si está en "Todas"
-    useEffect(() => {
-        if (selectedSucursal === ALL_SUCURSALES_ID) {
-            setShowBranchModal(true);
-        } else {
-            setShowBranchModal(false);
-        }
-    }, [selectedSucursal]);
 
     // Cargar productos e inventarios
     useEffect(() => {
         const fetchData = async () => {
             setLoading(true);
             try {
-                // Inicializar categorías de Science Chago (no bloqueante)
-                try {
-                    await inicializarCategorias();
-                } catch (error) {
-                    // Silenciar error - no debe bloquear la carga del POS
-                    console.warn('Categorías no inicializadas:', error.message);
-                }
-                
                 const [productosRes, inventariosRes] = await Promise.all([
                     getProductos(),
                     getAllProductosInventario()
@@ -183,13 +134,9 @@ export default function PuntoDeVentaPage() {
     // Filtrar productos
     const filteredProducts = productos.filter(p => {
         const matchesSearch = p.name.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesSucursal = selectedSucursal === ALL_SUCURSALES_ID ||
-            !p.sucursales ||
-            p.sucursales.length === 0 ||
-            p.sucursales.includes(selectedSucursal);
         const matchesType = selectedType === 'Todos' || p.tipo === selectedType;
 
-        return matchesSearch && matchesSucursal && matchesType && p.isActive;
+        return matchesSearch && matchesType && p.isActive;
     });
 
     const addToCart = (product) => {
@@ -249,12 +196,8 @@ export default function PuntoDeVentaPage() {
         doc.text("Elíseos Box & Fitness", 29, y, { align: 'center' });
         y += lineHeight + 2;
 
-        const sucursalName = sucursales.find(s => s.id === saleData.sucursalId)?.name || 'General';
-        doc.setFontSize(8);
-        doc.text(sucursalName, 29, y, { align: 'center' });
-        y += lineHeight + 2;
-
         // Fecha
+        doc.setFontSize(8);
         doc.text(new Date().toLocaleString(), 29, y, { align: 'center' });
         y += lineHeight + 2;
 
@@ -318,7 +261,6 @@ export default function PuntoDeVentaPage() {
                 total,
                 client: selectedClient,
                 date: new Date(),
-                sucursalId: selectedSucursal,
                 totalItems: cart.reduce((acc, item) => acc + item.quantity, 0),
                 metodoPago: 'paga_despues',
             };
@@ -339,7 +281,6 @@ export default function PuntoDeVentaPage() {
                 })),
                 monto: total,
                 ventaId: ventaResult.ventaId || null,
-                sucursalId: selectedSucursal,
             });
 
             // 4. Imprimir ticket con nota de pendiente
@@ -422,17 +363,12 @@ export default function PuntoDeVentaPage() {
 
             await Promise.all(actualizacionPromesas);
 
-            // Generar ID único para la transacción en Science Chago
-            const transactionExternalId = generateTransactionExternalId();
-
             const saleData = {
                 items: cart,
                 total: total,
                 client: selectedClient,
                 date: new Date(),
-                sucursalId: selectedSucursal,
-                totalItems: cart.reduce((acc, item) => acc + item.quantity, 0),
-                transactionExternalId: transactionExternalId // Guardar para poder eliminar después
+                totalItems: cart.reduce((acc, item) => acc + item.quantity, 0)
             };
 
             // Guardar historial de venta
@@ -461,39 +397,10 @@ export default function PuntoDeVentaPage() {
                         totalValidado: total,
                         metodoPago: saleData.metodoPago || 'efectivo',
                         ventaId: ventaResult.ventaId || null,
-                        sucursalId: selectedSucursal,
                     });
                 } catch (cargoErr) {
                     console.warn('Error registrando cargo de venta para cliente:', cargoErr);
                 }
-            }
-
-            // Crear ingreso en Science Chago
-            console.log('🔄 Iniciando sincronización con Science Chago...');
-            try {
-                const now = new Date();
-                const year = now.getFullYear();
-                const month = String(now.getMonth() + 1).padStart(2, '0');
-                const day = String(now.getDate()).padStart(2, '0');
-                const transactionDate = `${year}-${month}-${day}`;
-
-                // Generar concepto con los nombres de productos
-                const concepto = cart.map(item => item.name).join(', ');
-
-                const ingresoData = {
-                    externalId: transactionExternalId,
-                    sucursalId: selectedSucursal,
-                    clienteId: selectedClient?.id || 'venta-mostrador',
-                    amount: total,
-                    date: transactionDate,
-                    concepto: concepto,
-                    description: `Venta POS - ${cart.map(item => `${item.name} x${item.quantity}`).join(', ')}${selectedClient ? ` - Cliente: ${selectedClient.nombre}` : ''}`
-                };
-                console.log('📤 Enviando ingreso a Science Chago:', ingresoData);
-                await createIngresoInScienceChago(ingresoData);
-            } catch (syncError) {
-                console.warn('Error syncing sale to Science Chago:', syncError);
-                // No bloquear el flujo principal
             }
 
             handlePrintTicket(saleData);
@@ -532,22 +439,6 @@ export default function PuntoDeVentaPage() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                    {/* Selector de Sucursal */}
-                    <div className="hidden md:flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-gray-200">
-                        <FontAwesomeIcon icon={faMapMarkerAlt} className="text-gray-400 text-sm" />
-                        <select
-                            value={selectedSucursal}
-                            onChange={(e) => setSucursal(e.target.value)}
-                            className="bg-transparent text-sm text-gray-700 font-medium focus:outline-none cursor-pointer"
-                        >
-                            {/* <option value={ALL_SUCURSALES_ID}>Todas las Sucursales</option> - Deshabilitado en POS */}
-                            {sucursales.map((sucursal) => (
-                                <option key={sucursal.id} value={sucursal.id}>
-                                    {sucursal.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
                     <button
                         onClick={() => router.push('/punto-de-venta/historico')}
                         className="flex items-center gap-2 px-4 py-2 bg-white text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors shadow-sm font-medium"
@@ -913,52 +804,6 @@ export default function PuntoDeVentaPage() {
                     />
                 )}
             </div>
-
-            {/* Modal de Selección Forzosa de Sucursal */}
-            {showBranchModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-300">
-                        <div className="p-8 text-center space-y-4">
-                            <div className="w-16 h-16 bg-cyan-100 text-cyan-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                                <FontAwesomeIcon icon={faMapMarkerAlt} className="w-8 h-8" />
-                            </div>
-
-                            <h2 className="text-2xl font-bold text-gray-800">Selecciona una Sucursal</h2>
-                            <p className="text-gray-500">
-                                Para operar el Punto de Venta, es necesario identificar la sucursal actual.
-                            </p>
-
-                            <div className="grid gap-3 mt-6">
-                                {sucursales.length === 0 ? (
-                                    <div className="py-4">
-                                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-600 mx-auto"></div>
-                                        <p className="text-sm text-gray-400 mt-2">Cargando sucursales...</p>
-                                    </div>
-                                ) : (
-                                    sucursales.map(sucursal => (
-                                        <button
-                                            key={sucursal.id}
-                                            onClick={() => setSucursal(sucursal.id)}
-                                            className="w-full p-4 text-left border rounded-xl hover:border-cyan-500 hover:bg-cyan-50 transition-all flex items-center justify-between group"
-                                        >
-                                            <span className="font-semibold text-gray-700 group-hover:text-cyan-700">{sucursal.name}</span>
-                                            <FontAwesomeIcon icon={faArrowLeft} className="transform rotate-180 text-gray-300 group-hover:text-cyan-500" />
-                                        </button>
-                                    ))
-                                )}
-                            </div>
-                        </div>
-                        <div className="bg-gray-50 p-4 text-center">
-                            <button
-                                onClick={() => router.push('/dashboard')}
-                                className="text-sm text-gray-500 hover:text-gray-700 font-medium"
-                            >
-                                Cancelar y volver al Dashboard
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }
@@ -967,7 +812,7 @@ export async function getServerSideProps(context) {
     return {
         props: {
             requireAuth: true,
-            allowedRoles: ['admin', 'medico', 'recepcion'],
+            requiredPermission: 'ventas.view',
         }
     };
 }

@@ -19,16 +19,15 @@ import {
 import { db, storage } from '../../lib/firebase';
 import { collection, addDoc, doc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import useSucursalStore from '../../store/sucursalStore';
+import { showErrorToast } from '../utils/toast';
+import { confirmDialog } from '../utils/dialogs';
 
 const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, mode = 'create' }) => {
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
-  const [showSucursalesDropdown, setShowSucursalesDropdown] = useState(false);
   const fileInputRef = useRef(null);
-  const sucursales = useSucursalStore((state) => state.sucursales);
   
   const [formData, setFormData] = useState({
     foto: profesional?.foto || '',
@@ -46,7 +45,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
     area: profesional?.area || '',
     tipo: profesional?.tipo || 'Médico',
     status: profesional?.status || 'active',
-    sucursales: Array.isArray(profesional?.sucursales) ? profesional.sucursales : (profesional?.sucursal ? [profesional.sucursal] : []),
     observaciones: profesional?.observaciones || ''
   });
 
@@ -71,7 +69,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
           area: profesional.area || '',
           tipo: profesional.tipo || 'Médico',
           status: profesional.status || 'active',
-          sucursales: Array.isArray(profesional.sucursales) ? profesional.sucursales : (profesional.sucursal ? [profesional.sucursal] : []),
           observaciones: profesional.observaciones || ''
         });
       } else {
@@ -92,7 +89,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
           area: '',
           tipo: 'Médico',
           status: 'active',
-          sucursales: [],
           observaciones: ''
         });
       }
@@ -110,27 +106,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
     }));
   };
 
-  const toggleSucursal = (sucursalId) => {
-    setFormData(prev => {
-      const sucursales = prev.sucursales || [];
-      const isSelected = sucursales.includes(sucursalId);
-      
-      return {
-        ...prev,
-        sucursales: isSelected 
-          ? sucursales.filter(id => id !== sucursalId)
-          : [...sucursales, sucursalId]
-      };
-    });
-  };
-
-  const getSucursalesText = () => {
-    const selectedSucursales = sucursales.filter(s => formData.sucursales?.includes(s.id));
-    if (selectedSucursales.length === 0) return 'Seleccionar sucursales';
-    if (selectedSucursales.length === 1) return selectedSucursales[0].name;
-    return `${selectedSucursales.length} sucursales seleccionadas`;
-  };
-
   // Handle file upload
   const handleFileUpload = async (event) => {
     const file = event.target.files[0];
@@ -138,13 +113,13 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
 
     // Validate file type
     if (!file.type.startsWith('image/')) {
-      alert('Por favor selecciona una imagen válida');
+      showErrorToast('Por favor selecciona una imagen válida');
       return;
     }
 
     // Validate file size (max 5MB)
     if (file.size > 5 * 1024 * 1024) {
-      alert('La imagen no debe exceder 5MB');
+      showErrorToast('La imagen no debe exceder 5MB');
       return;
     }
 
@@ -214,7 +189,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
         area: formData.area || '',
         tipo: formData.tipo || 'Médico',
         status: formData.status || 'active',
-        sucursales: formData.sucursales || [],
         observaciones: formData.observaciones || '',
         updatedAt: new Date().toISOString()
       };
@@ -242,7 +216,7 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
       
     } catch (error) {
       console.error('Error saving professional:', error);
-      alert(`Error al guardar el profesional: ${error.message}. Intenta de nuevo.`);
+      showErrorToast(`Error al guardar el profesional: ${error.message}. Intenta de nuevo.`);
     } finally {
       setLoading(false);
     }
@@ -266,7 +240,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
       area: profesional.area || '',
       tipo: profesional.tipo || 'Médico',
       status: profesional.status || 'active',
-      sucursales: Array.isArray(profesional.sucursales) ? profesional.sucursales : (profesional.sucursal ? [profesional.sucursal] : []),
       observaciones: profesional.observaciones || ''
     } : {
       foto: '',
@@ -284,7 +257,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
       area: '',
       tipo: 'Médico',
       status: 'active',
-      sucursales: [],
       observaciones: ''
     };
     
@@ -299,11 +271,15 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
   };
 
   // Handle modal close with confirmation
-  const handleClose = () => {
+  const handleClose = async () => {
     if (hasFormData() && !successMessage) {
-      const confirmClose = window.confirm(
-        '¿Estás seguro que deseas cerrar? Se perderán todos los datos ingresados.'
-      );
+      const confirmClose = await confirmDialog({
+        title: '¿Cerrar formulario?',
+        description: 'Se perderán todos los datos ingresados.',
+        confirmText: 'Sí, cerrar',
+        cancelText: 'Seguir editando',
+        variant: 'warning',
+      });
       if (!confirmClose) return;
     }
     resetForm();
@@ -624,93 +600,6 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
                       <option value="inactive">Inactivo</option>
                     </select>
                   </div>
-                </div>
-
-                {/* Sucursales Multi-Select */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Sucursales
-                  </label>
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setShowSucursalesDropdown(!showSucursalesDropdown)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-left flex items-center justify-between bg-white hover:bg-gray-50 transition-colors"
-                    >
-                      <span className={formData.sucursales?.length > 0 ? 'text-gray-900' : 'text-gray-500'}>
-                        {getSucursalesText()}
-                      </span>
-                      <svg 
-                        className={`w-5 h-5 text-gray-400 transition-transform ${showSucursalesDropdown ? 'transform rotate-180' : ''}`} 
-                        fill="none" 
-                        stroke="currentColor" 
-                        viewBox="0 0 24 24"
-                      >
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                      </svg>
-                    </button>
-
-                    {showSucursalesDropdown && (
-                      <>
-                        <div 
-                          className="fixed inset-0 z-10" 
-                          onClick={() => setShowSucursalesDropdown(false)}
-                        />
-                        <div className="absolute z-20 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-auto">
-                          {sucursales.length === 0 ? (
-                            <div className="px-4 py-3 text-sm text-gray-500 text-center">
-                              No hay sucursales disponibles
-                            </div>
-                          ) : (
-                            <div className="py-1">
-                              {sucursales.map((sucursal) => {
-                                const isSelected = formData.sucursales?.includes(sucursal.id);
-                                return (
-                                  <label
-                                    key={sucursal.id}
-                                    className="flex items-center px-4 py-2 hover:bg-cyan-50 cursor-pointer transition-colors"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={isSelected}
-                                      onChange={() => toggleSucursal(sucursal.id)}
-                                      className="w-4 h-4 text-cyan-600 border-gray-300 rounded focus:ring-cyan-500"
-                                    />
-                                    <span className="ml-3 text-sm text-gray-900">
-                                      {sucursal.name}
-                                    </span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  {formData.sucursales?.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {formData.sucursales.map((sucursalId) => {
-                        const sucursal = sucursales.find(s => s.id === sucursalId);
-                        if (!sucursal) return null;
-                        return (
-                          <span
-                            key={sucursalId}
-                            className="inline-flex items-center gap-1 px-3 py-1 bg-cyan-100 text-cyan-800 rounded-full text-sm"
-                          >
-                            {sucursal.name}
-                            <button
-                              type="button"
-                              onClick={() => toggleSucursal(sucursalId)}
-                              className="ml-1 hover:bg-cyan-200 rounded-full p-0.5 transition-colors"
-                            >
-                              <X size={14} />
-                            </button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
 
                 {/* Observaciones */}

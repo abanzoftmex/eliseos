@@ -4,7 +4,6 @@ import ConceptSelector from "./ConceptSelector";
 import SubconceptSelector from "./SubconceptSelector";
 import ProviderSelector from "./ProviderSelector";
 import ClienteSelector from "./ClienteSelector";
-import SucursalSelector from "./SucursalSelector";
 import ConceptModal from "./ConceptModal";
 import SubconceptModal from "./SubconceptModal";
 import GeneralModal from "./GeneralModal";
@@ -17,7 +16,6 @@ import { conceptService } from "../../lib/services/conceptService";
 import { subconceptService } from "../../lib/services/subconceptService";
 import { paymentService } from "../../lib/services/paymentService";
 import { sendEmailWithRateLimit } from "../../lib/utils";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
 
 const TransactionForm = ({
   type,
@@ -46,9 +44,6 @@ const TransactionForm = ({
       initialDate = `${year}-${month}-${day}`;
     }
     
-    const storeSucursal = useSucursalStore.getState().selectedSucursal;
-    const defaultSucursalId = storeSucursal !== GLOBAL_SUCURSAL_ID ? storeSucursal : "";
-
     return {
       type: type || initialData?.type || "entrada",
       generalId: initialData?.generalId || "",
@@ -59,7 +54,6 @@ const TransactionForm = ({
       date: initialDate,
       providerId: initialData?.providerId || "", // Only for salidas
       clienteId: initialData?.clienteId || "",
-      sucursalId: initialData?.sucursalId || defaultSucursalId,
     };
   });
 
@@ -88,7 +82,6 @@ const TransactionForm = ({
   const subconceptSelectorRef = useRef();
   const providerSelectorRef = useRef();
   const clienteSelectorRef = useRef();
-  const sucursalSelectorRef = useRef();
   const toast = useToast();
   const { user } = useAuth();
 
@@ -222,14 +215,6 @@ const TransactionForm = ({
     }));
   };
 
-  const handleSucursalChange = (sucursalId) => {
-    setFormData((prev) => ({
-      ...prev,
-      sucursalId,
-      clienteId: "", // Reset cliente when sucursal changes
-    }));
-  };
-
   const validateForm = () => {
     const newErrors = {};
 
@@ -327,18 +312,12 @@ const TransactionForm = ({
         if (formData.providerId) {
           transactionData.providerId = formData.providerId;
         }
-        if (formData.sucursalId) {
-          transactionData.sucursalId = formData.sucursalId;
-        }
       }
 
-      // Add clienteId and sucursalId for entradas
+      // Add clienteId for entradas
       if (formData.type === "entrada") {
         if (formData.clienteId) {
           transactionData.clienteId = formData.clienteId;
-        }
-        if (formData.sucursalId) {
-          transactionData.sucursalId = formData.sucursalId;
         }
       }
 
@@ -522,8 +501,6 @@ const TransactionForm = ({
 
       // Reset form if creating new transaction
       if (!initialData) {
-        const storeSucursal = useSucursalStore.getState().selectedSucursal;
-        const defaultSucursalId = storeSucursal !== GLOBAL_SUCURSAL_ID ? storeSucursal : "";
         setFormData({
           type: type || "entrada",
           generalId: "",
@@ -534,7 +511,6 @@ const TransactionForm = ({
           date: new Date().toISOString().split("T")[0],
           providerId: "",
           clienteId: "",
-          sucursalId: defaultSucursalId,
         });
         setFiles([]);
         setAttachmentProgress(0);
@@ -762,73 +738,42 @@ const TransactionForm = ({
           </div>
         </div>
 
-        {/* Tercera fila: Proveedor / Sucursal - Solo para salidas */}
+        {/* Tercera fila: Proveedor - Solo para salidas */}
         {formData.type === "salida" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Proveedor (opcional)
-              </label>
-              <ProviderSelector
-                ref={providerSelectorRef}
-                value={formData.providerId}
-                onChange={handleProviderChange}
-                onCreateNew={() =>
-                  toast.info(
-                    "Funcionalidad de crear proveedor será implementada próximamente"
-                  )
-                }
-                disabled={loading}
-              />
-              {errors.providerId && (
-                <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Sucursal (opcional)
-              </label>
-              <SucursalSelector
-                ref={sucursalSelectorRef}
-                value={formData.sucursalId}
-                onChange={(sucursalId) => setFormData(prev => ({ ...prev, sucursalId }))}
-                disabled={loading}
-                placeholder="Seleccionar sucursal..."
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Proveedor (opcional)
+            </label>
+            <ProviderSelector
+              ref={providerSelectorRef}
+              value={formData.providerId}
+              onChange={handleProviderChange}
+              onCreateNew={() =>
+                toast.info(
+                  "Funcionalidad de crear proveedor será implementada próximamente"
+                )
+              }
+              disabled={loading}
+            />
+            {errors.providerId && (
+              <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
+            )}
           </div>
         )}
 
-        {/* Sucursal / Cliente - Solo para entradas */}
+        {/* Cliente - Solo para entradas */}
         {formData.type === "entrada" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Sucursal (opcional)
-              </label>
-              <SucursalSelector
-                ref={sucursalSelectorRef}
-                value={formData.sucursalId}
-                onChange={handleSucursalChange}
-                disabled={loading}
-                placeholder="Seleccionar sucursal..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Cliente (opcional)
-              </label>
-              <ClienteSelector
-                ref={clienteSelectorRef}
-                value={formData.clienteId}
-                onChange={handleClienteChange}
-                sucursalId={formData.sucursalId}
-                disabled={loading}
-                placeholder="Seleccionar cliente..."
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Cliente (opcional)
+            </label>
+            <ClienteSelector
+              ref={clienteSelectorRef}
+              value={formData.clienteId}
+              onChange={handleClienteChange}
+              disabled={loading}
+              placeholder="Seleccionar cliente..."
+            />
           </div>
         )}
 

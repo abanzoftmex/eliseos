@@ -11,6 +11,8 @@ import {
   ArrowUpOnSquareIcon,
   PlusIcon,
 } from '@heroicons/react/24/outline';
+import { showErrorToast } from '@/utils/toast';
+import { confirmDialog } from '@/utils/dialogs';
 
 export default function SubconceptosPage() {
   const { user, userRole, loading: authLoading } = useAuth();
@@ -69,11 +71,13 @@ export default function SubconceptosPage() {
   };
 
   const handleDeleteSubconcept = async (subconcept) => {
-    if (
-      !confirm(
-        `¿Estás seguro de que deseas eliminar el subconcepto "${subconcept.name}"?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar subconcepto?",
+      description: `¿Estás seguro de que deseas eliminar el subconcepto "${subconcept.name}"?`,
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -81,7 +85,7 @@ export default function SubconceptosPage() {
       await subconceptService.delete(subconcept.id, { role: userRole });
       await loadData(); // Reload the list
     } catch (error) {
-      alert(`Error al eliminar el subconcepto: ${error.message}`);
+      showErrorToast(`Error al eliminar el subconcepto: ${error.message}`);
     }
   };
 

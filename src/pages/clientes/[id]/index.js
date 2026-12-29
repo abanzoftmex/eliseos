@@ -25,7 +25,9 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import NotasSidePanel from "../../../components/NotasSidePanel";
 import ConfirmDeleteModal from "../../../components/ConfirmDeleteModal";
+import MemberPortalAccessCard from "../../../components/clientes/MemberPortalAccessCard";
 import { showSuccessToast, showErrorToast } from "../../../utils/toast";
+import { confirmDialog } from "../../../utils/dialogs";
 import {
   getUserPackages,
   getUserType,
@@ -41,12 +43,10 @@ import {
   orderBy,
   limit,
 } from "firebase/firestore";
-import useSucursalStore from "../../../store/sucursalStore";
 
 function UserProfilePage() {
   const router = useRouter();
   const { id } = router.query;
-  const sucursales = useSucursalStore((state) => state.sucursales);
   const [isNotasPanelOpen, setIsNotasPanelOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -68,29 +68,6 @@ function UserProfilePage() {
       setIsDeleting(false);
       setIsDeleteModalOpen(false);
     }
-  };
-
-  // Helper para obtener nombres de sucursales (ahora soporta arrays)
-  const getSucursalesNames = (cliente) => {
-    if (!cliente) return ["Sin sucursal"];
-
-    const sucursalesArray = Array.isArray(cliente.sucursales)
-      ? cliente.sucursales
-      : cliente.sucursal
-        ? [cliente.sucursal]
-        : [];
-
-    if (sucursalesArray.length === 0) return ["Sin sucursal"];
-
-    return sucursalesArray.map((sucursalId) => {
-      // Si sucursalId ya es un nombre (string largo), devolverlo directamente
-      if (typeof sucursalId === "string" && sucursalId.length > 25) {
-        return sucursalId;
-      }
-
-      const sucursal = sucursales.find((s) => s.id === sucursalId);
-      return sucursal ? sucursal.name : sucursalId;
-    });
   };
 
   const [user, setUser] = useState(null);
@@ -613,18 +590,6 @@ function UserProfilePage() {
                       {user.genero}
                     </span>
                   )}
-                  {getSucursalesNames(user).map((nombre, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-cyan-500/15 text-cyan-300/80 ring-1 ring-cyan-500/20 flex items-center gap-1"
-                    >
-                      <FontAwesomeIcon
-                        icon={faMapMarkerAlt}
-                        className="w-2.5 h-2.5"
-                      />
-                      {nombre}
-                    </span>
-                  ))}
                 </div>
               </div>
 
@@ -651,6 +616,9 @@ function UserProfilePage() {
             </div>
           </div>
         </div>
+
+        {/* ── ACCESO AL PORTAL ── */}
+        <MemberPortalAccessCard clienteId={id} onStatusChanged={loadUserData} />
 
         {/* ── QUICK ACTIONS ── */}
         <div className="flex flex-wrap gap-2">
@@ -1131,11 +1099,13 @@ function UserProfilePage() {
                     <button
                       onClick={async (e) => {
                         e.stopPropagation();
-                        if (
-                          window.confirm(
-                            "¿Estás seguro de que deseas eliminar esta consulta rápida?",
-                          )
-                        ) {
+                        const confirmed = await confirmDialog({
+                          title: "¿Eliminar consulta rápida?",
+                          description: "¿Estás seguro de que deseas eliminar esta consulta rápida?",
+                          confirmText: "Eliminar",
+                          variant: "destructive",
+                        });
+                        if (confirmed) {
                           try {
                             const response = await fetch(
                               `/api/clientes/${id}/consulta-rapida`,
@@ -1151,11 +1121,11 @@ function UserProfilePage() {
                             if (result.success) {
                               loadConsultasRapidas();
                             } else {
-                              alert("Error al eliminar la consulta");
+                              showErrorToast("Error al eliminar la consulta");
                             }
                           } catch (error) {
                             console.error("Error:", error);
-                            alert("Error al eliminar la consulta");
+                            showErrorToast("Error al eliminar la consulta");
                           }
                         }
                       }}

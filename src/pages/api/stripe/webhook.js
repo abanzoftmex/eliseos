@@ -7,7 +7,6 @@ import {
   arrayUnion,
 } from 'firebase/firestore';
 import { db } from '../../../../lib/firebase';
-import { createIngresoInScienceChagoDirect } from '../../../../lib/scienceChago';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
@@ -183,23 +182,6 @@ async function markCargoAsPaid(userCollection, userId, cargoId, stripeSessionId,
       fechaReporte: new Date().toISOString(),
     }),
   });
-
-  // Sync to Science Chago (deferred — payment is now confirmed).
-  // Non-fatal: if Science Chago is down we don't want to fail the webhook (which would
-  // make Stripe retry forever over an external-accounting outage). The payment is
-  // already recorded in Firestore above.
-  try {
-    await createIngresoInScienceChagoDirect({
-      externalId: stripeSessionId,
-      clienteId: userId,
-      amount: Number(data.monto || 0),
-      date: new Date().toISOString().slice(0, 10), // YYYY-MM-DD
-      concepto: data.descripcion || 'Venta en tienda',
-      description: `Pago con tarjeta (Stripe) — ${clienteName || 'Cliente'}`,
-    });
-  } catch (err) {
-    console.warn('Science Chago sync error (cargo):', err.message);
-  }
 }
 
 async function markPlanAsPaid(userCollection, userId, planId, stripeSessionId) {

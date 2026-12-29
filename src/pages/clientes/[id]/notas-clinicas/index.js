@@ -20,6 +20,7 @@ import { generateNotaPDF } from '../../../../utils/pdfGenerator';
 import NotaCard from '../../../../components/notas-clinicas/NotaCard';
 import HojaClinicaModal from '../../../../components/notas-clinicas/HojaClinicaModal';
 import HojaClinicaViewerModal from '../../../../components/notas-clinicas/HojaClinicaViewerModal';
+import { confirmDialog } from '../../../../utils/dialogs';
 
 export default function NotasClinicasPage({ initialUser, initialNotas, rawCliente }) {
   const router = useRouter();
@@ -102,7 +103,13 @@ export default function NotasClinicasPage({ initialUser, initialNotas, rawClient
   };
 
   const handleDeleteNota = async (notaId) => {
-    if (!window.confirm('¿Estás seguro de que deseas eliminar esta hoja clínica?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar hoja clínica?',
+      description: '¿Estás seguro de que deseas eliminar esta hoja clínica?',
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await deleteNotaClinica(id, notaId);

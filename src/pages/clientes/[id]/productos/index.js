@@ -19,6 +19,7 @@ import {
 } from '../../../../../lib/firebase/productosService';
 import { getUserType } from '../../../../../lib/firebase/packagesService';
 import { CurrencyDollarIcon } from '@heroicons/react/24/solid';
+import { confirmDialog } from '../../../../utils/dialogs';
 
 function UserProductosPage({ initialUser, initialUserType, initialUserProductos, initialAvailableProductos }) {
   const router = useRouter();
@@ -108,7 +109,13 @@ function UserProductosPage({ initialUser, initialUserType, initialUserProductos,
   };
 
   const handleRemoveProducto = async (productoId) => {
-    if (!confirm('¿Estás seguro de que quieres remover este producto?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Remover producto?',
+      description: '¿Estás seguro de que quieres remover este producto?',
+      confirmText: 'Remover',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await deleteAssignedProducto(id, userType, productoId);
@@ -517,7 +524,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'productos.assign',
         activeSection: "clientes",
         initialUser: user,
         initialUserType: userType,

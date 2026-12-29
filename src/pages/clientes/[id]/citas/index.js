@@ -5,6 +5,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../../../../../lib/firebase';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { descargarPDF, visualizarPDF } from '@/utils/pdfGenerator';
+import { showErrorToast, showWarningToast, showInfoToast } from '@/utils/toast';
 import { invalidateClientesCache } from '@/components/dashboard/ClientesContent';
 import {
   faArrowLeft,
@@ -591,13 +592,13 @@ const HistoriaClinicaCompletaPage = () => {
     // Validar tipo de archivo (imágenes o PDF)
     const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'application/pdf'];
     if (!validTypes.includes(file.type)) {
-      alert('Por favor, sube solo imágenes (JPG, PNG, GIF) o archivos PDF');
+      showErrorToast('Por favor, sube solo imágenes (JPG, PNG, GIF) o archivos PDF');
       return;
     }
 
     // Validar tamaño (máximo 10MB)
     if (file.size > 10 * 1024 * 1024) {
-      alert('El archivo es demasiado grande. El tamaño máximo es 10MB');
+      showErrorToast('El archivo es demasiado grande. El tamaño máximo es 10MB');
       return;
     }
 
@@ -620,7 +621,7 @@ const HistoriaClinicaCompletaPage = () => {
 
     } catch (error) {
       console.error('Error al subir archivo:', error);
-      alert('Error al subir el archivo. Por favor, intenta nuevamente.');
+      showErrorToast('Error al subir el archivo. Por favor, intenta nuevamente.');
     } finally {
       setIsLoading(false);
     }
@@ -672,7 +673,7 @@ const HistoriaClinicaCompletaPage = () => {
       }, 2000);
     } catch (error) {
       console.error('Error finalizando consulta:', error);
-      alert('Error al finalizar consulta');
+      showErrorToast('Error al finalizar consulta');
     } finally {
       setIsLoading(false);
     }
@@ -682,7 +683,7 @@ const HistoriaClinicaCompletaPage = () => {
   const handleShare = async () => {
     const shareableId = consultaId;
     if (!shareableId) {
-      alert('No hay una consulta para compartir. Guarda primero.');
+      showWarningToast('No hay una consulta para compartir. Guarda primero.');
       return;
     }
 
@@ -719,7 +720,7 @@ const HistoriaClinicaCompletaPage = () => {
         setShowSuccess(true);
         setTimeout(() => setShowSuccess(false), 3000);
       } catch (clipError) {
-        alert(`Link de compartir:\n${shareUrl}`);
+        showInfoToast(`Link de compartir:\n${shareUrl}`, { duration: 12000 });
       }
     }
   };
@@ -810,7 +811,7 @@ const HistoriaClinicaCompletaPage = () => {
                           await visualizarPDF(consultaActual, cliente, 'normal');
                         } catch (error) {
                           console.error('Error generando PDF:', error);
-                          alert('Error al generar el PDF');
+                          showErrorToast('Error al generar el PDF');
                         }
                       }}
                       className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white border-2 border-red-700 rounded-lg transition-colors shadow-sm hover:shadow-md"

@@ -2,6 +2,7 @@ import React from 'react';
 import { useRouter } from 'next/router';
 import { Edit, Trash, Package as PackageIcon, Users, Tag, DollarSign, Eye } from 'lucide-react';
 import { formatPrice } from '../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../utils/dialogs';
 
 const PackageCard = ({ 
   packageData, 
@@ -18,12 +19,18 @@ const PackageCard = ({
     router.push(`/paquetes/editar/${packageData.id}`);
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     const confirmMessage = assignedUsersCount > 0
       ? `¿Estás seguro de eliminar el paquete "${packageData.name}"?\n\nEste paquete está asignado a ${assignedUsersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
       : `¿Estás seguro de que quieres eliminar el paquete "${packageData.name}"?\n\nEsta acción no se puede deshacer.`;
     
-    if (window.confirm(confirmMessage)) {
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar paquete?',
+      description: confirmMessage,
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (confirmed) {
       onDelete(packageData.id);
     }
   };

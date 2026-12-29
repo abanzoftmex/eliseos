@@ -3,13 +3,20 @@ import {
   createClass,
   uploadClassImage
 } from '../../../../lib/firebase/classesService';
+import { requirePermission } from '../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   switch (req.method) {
-    case 'GET':
+    case 'GET': {
+      const actor = await requirePermission(req, res, 'clases.view');
+      if (!actor) return;
       return handleGetClasses(req, res);
-    case 'POST':
+    }
+    case 'POST': {
+      const actor = await requirePermission(req, res, 'clases.create');
+      if (!actor) return;
       return handleCreateClass(req, res);
+    }
     default:
       return res.status(405).json({ error: 'Método no permitido' });
   }

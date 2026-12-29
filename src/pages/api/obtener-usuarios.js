@@ -1,75 +1,57 @@
-import { db } from '../../../lib/firebase';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { adminDb } from '../../core/firebase/admin';
+import { requirePermission } from '../../../lib/server/requirePermission';
+import { isVerifiedMasterIdentity } from '../../../lib/server/masterAccounts';
 
 export default async function handler(req, res) {
-  // Solo permitir GET
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
 
+  const actor = await requirePermission(req, res, 'configuracion.view');
+  if (!actor) return;
+
   try {
-    // Si existen credenciales de Admin SDK, intentar usarlas
-    if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
-      try {
-        const admin = (await import('firebase-admin')).default;
-        if (!admin.apps.length) {
-          admin.initializeApp({
-            credential: admin.credential.cert({
-              projectId: process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-              clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-              privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-            }),
-          });
-        }
-        const adminDb = admin.firestore();
-        const usersSnapshot = await adminDb.collection('users')
-          .orderBy('fechaCreacion', 'desc')
-          .get();
+    const usersSnapshot = await adminDb
+      .collection('users')
+      .orderBy('fechaCreacion', 'desc')
+      .get();
 
-        const usuarios = [];
-        usersSnapshot.forEach(doc => {
-          usuarios.push({
-            id: doc.id,
-            ...doc.data()
-          });
-        });
-
-        return res.status(200).json({
-          success: true,
-          usuarios,
-          total: usuarios.length
-        });
-      } catch (adminError) {
-        console.warn('Admin SDK failed in obtener-usuarios, falling back to Web SDK:', adminError);
-      }
-    }
-
-    // Modo Web SDK estándar
-    const usersRef = collection(db, 'users');
-    let q;
-    try {
-      q = query(usersRef, orderBy('fechaCreacion', 'desc'));
-    } catch {
-      q = query(usersRef);
-    }
-    const querySnapshot = await getDocs(q);
-
-    const usuarios = querySnapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    }));
+    const usuarios = usersSnapshot.docs.map((doc) => {
+      const data = doc.data() || {};
+      const isMaster =
+        data.isMaster === true && isVerifiedMasterIdentity(doc.id, data.email);
+      const rawFecha = data.fechaCreacion || data.createdAt || null;
+      const fechaCreacion =
+        rawFecha && typeof rawFecha.toDate === 'function'
+          ? rawFecha.toDate().toISOString()
+          : rawFecha && typeof rawFecha._seconds === 'number'
+          ? new Date(rawFecha._seconds * 1000).toISOString()
+          : rawFecha;
+      return {
+        id: doc.id,
+        uid: data.uid || doc.id,
+        nombre: data.nombre || '',
+        email: data.email || '',
+        rol: data.rol || 'personal',
+        role: data.role || 'personal',
+        activo: data.activo !== false,
+        isMaster,
+        permissionTemplate: data.permissionTemplate || null,
+        permissionModelVersion: data.permissionModelVersion || 1,
+        directorioId: data.directorioId || null,
+        fechaCreacion,
+      };
+    });
 
     return res.status(200).json({
       success: true,
       usuarios,
-      total: usuarios.length
+      total: usuarios.length,
     });
-
   } catch (error) {
-    console.error('Error al obtener usuarios:', error);
-    return res.status(500).json({ 
+    console.error('[api/obtener-usuarios] Error:', error?.code || error?.message);
+    return res.status(500).json({
       error: 'Error al obtener usuarios',
-      details: error.message 
     });
   }
 }

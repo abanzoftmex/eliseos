@@ -1,6 +1,7 @@
 import { getUserPackages, getUserType } from '../../../../../lib/firebase/packagesService';
 import { db } from '../../../../../lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
+import { requireAnyPermission, requirePermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   const { id } = req.query;
@@ -8,6 +9,12 @@ export default async function handler(req, res) {
   if (!id) {
     return res.status(400).json({ error: 'ID de usuario requerido' });
   }
+
+  const actor =
+    req.method === 'GET'
+      ? await requireAnyPermission(req, res, ['clientes.view', 'paquetes.assign'])
+      : await requirePermission(req, res, 'paquetes.assign');
+  if (!actor) return;
 
   try {
     // Obtener tipo de usuario

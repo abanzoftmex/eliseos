@@ -15,6 +15,7 @@ import {
 
 import DataTable from '../../../components/common/DataTable';
 import { formatPrice } from '../../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../../utils/dialogs';
 
 function PackageUsersPage({ packageData, initialUsers, initialPagination, initialFilters, errorDetails }) {
   const router = useRouter();
@@ -101,7 +102,13 @@ function PackageUsersPage({ packageData, initialUsers, initialPagination, initia
   const handleRemoveUser = async (user) => {
     const confirmMessage = `¿Estás seguro de que quieres eliminar a "${user.name}" de este paquete?`;
 
-    if (!window.confirm(confirmMessage)) {
+    const confirmed = await confirmDialog({
+      title: '¿Remover usuario del paquete?',
+      description: confirmMessage,
+      confirmText: 'Remover',
+      variant: 'destructive',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -472,7 +479,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'paquetes.view',
         activeSection: "paquetes"
       }
     };

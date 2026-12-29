@@ -2,16 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import Layout from '../../components/layout/Layout';
 import { getVentas, deleteVenta } from '../../../lib/firebase/salesService';
-import { deleteTransactionInScienceChago } from '../../../lib/scienceChago';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faPrint, faCalendar, faSearch, faTrash, faTimes, faShoppingCart, faReceipt } from '@fortawesome/free-solid-svg-icons';
 import { jsPDF } from "jspdf";
 import toast from 'react-hot-toast';
-import useSucursalStore from '../../store/sucursalStore';
 
 export default function HistorialVentasPage() {
     const router = useRouter();
-    const selectedSucursal = useSucursalStore((state) => state.selectedSucursal);
     const [ventas, setVentas] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -23,14 +20,14 @@ export default function HistorialVentasPage() {
     useEffect(() => {
         const fetchVentas = async () => {
             setLoading(true);
-            const res = await getVentas(selectedSucursal, 100);
+            const res = await getVentas(100);
             if (res.success) {
                 setVentas(res.ventas);
             }
             setLoading(false);
         };
         fetchVentas();
-    }, [selectedSucursal]);
+    }, []);
 
     const filteredVentas = ventas.filter(v => {
         const term = searchTerm.toLowerCase();
@@ -107,18 +104,6 @@ export default function HistorialVentasPage() {
 
         const res = await deleteVenta(venta.id);
         if (res.success) {
-            // Eliminar transacción en Science Chago si existe el externalId
-            if (venta.transactionExternalId) {
-                try {
-                    await deleteTransactionInScienceChago(
-                        venta.transactionExternalId,
-                        `Venta eliminada del historial`
-                    );
-                } catch (syncError) {
-                    console.warn('Error deleting transaction in Science Chago:', syncError);
-                }
-            }
-            
             toast.success('Venta eliminada');
             // Recargar lista localmente
             setVentas(ventas.filter(v => v.id !== venta.id));
@@ -449,7 +434,7 @@ export async function getServerSideProps(context) {
     return {
         props: {
             requireAuth: true,
-            allowedRoles: ['admin', 'medico', 'recepcion'],
+            requiredPermission: 'ventas.history.view',
         }
     };
 }

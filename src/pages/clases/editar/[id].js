@@ -14,7 +14,6 @@ import {
   faMagnifyingGlass as faSearch, 
   faTimes as faX 
 } from '@fortawesome/free-solid-svg-icons';
-import useSucursalStore from '../../../store/sucursalStore';
 
 import { 
   getClassById,
@@ -29,7 +28,6 @@ function EditarClasePage() {
   const { id } = router.query;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const sucursales = useSucursalStore((state) => state.sucursales);
   
   // Estados para búsqueda de clientes
   const [clienteSearch, setClienteSearch] = useState('');
@@ -52,7 +50,6 @@ function EditarClasePage() {
     precio: '',
     duracion: '60',
     ubicacion: '',
-    sucursal: '',
     maxParticipantes: '20',
     equipamientoNecesario: '',
     // Campos para clases recurrentes
@@ -146,7 +143,6 @@ function EditarClasePage() {
           precio: classData.precio?.toString() || '',
           duracion: classData.duracion?.toString() || '60',
           ubicacion: classData.ubicacion || '',
-          sucursal: classData.sucursal || '',
           maxParticipantes: classData.maxParticipantes?.toString() || '20',
           equipamientoNecesario: classData.equipamientoNecesario?.join(', ') || '',
           // Horarios recurrentes
@@ -300,7 +296,6 @@ function EditarClasePage() {
         precio: parseFloat(formData.precio) || 0,
         duracion: parseInt(formData.duracion) || 60,
         ubicacion: formData.ubicacion.trim(),
-        sucursal: formData.sucursal || '',
         equipamientoNecesario: formData.equipamientoNecesario 
           ? formData.equipamientoNecesario.split(',').map(item => item.trim())
           : []
@@ -591,25 +586,6 @@ function EditarClasePage() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500"
                     placeholder="Salón, gimnasio, piscina..."
                   />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Sucursal
-                  </label>
-                  <select
-                    name="sucursal"
-                    value={formData.sucursal}
-                    onChange={handleInputChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500"
-                  >
-                    <option value="">Sin sucursal</option>
-                    {sucursales.map((sucursal) => (
-                      <option key={sucursal.id} value={sucursal.id}>
-                        {sucursal.name}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
 

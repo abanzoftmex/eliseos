@@ -1,240 +1,287 @@
-import { db } from '../../../../lib/firebase';
-import { doc, getDoc, deleteDoc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
-import { syncClienteToScienceChago } from '../../../lib/scienceChago';
+/**
+ * Endpoint: GET / PUT / DELETE /api/clientes/[id]
+ * - Protegido por sesión administrativa (`eliseos_session`) y permisos `clientes.*`.
+ * - Opera vía Firebase Admin SDK (`adminDb`).
+ * - En PUT: valida unicidad de correo, sincroniza `portalUserCredentials.email` sin alterar contraseña,
+ *   revoca sesiones si cambia el correo o si se desactiva el miembro, y audita cambios.
+ * - En DELETE: conserva históricos comerciales/clínicos/financieros; revoca sesiones y elimina credenciales
+ *   de acceso junto con la ficha del miembro.
+ */
+
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../lib/server/requirePermission.js';
 import {
-  incrementPendingClienteDeletionAttempt,
-  markPendingClienteDeletionResult,
-  queuePendingClienteDeletion
-} from '../../../lib/clientDeletionSync';
+  PORTAL_COLLECTIONS,
+  normalizeEmail,
+  findAllPortalUsersByEmail,
+  getPortalCredentials,
+  revokeAllPortalSessionsForUser,
+  logMemberAccessAudit,
+} from '../../../../lib/portalAuth.js';
 
-export default async function handler(req, res) {
-  const { id } = req.query;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  if (!id) {
-    return res.status(400).json({
-      success: false,
-      error: 'ID del cliente es requerido'
-    });
-  }
+export function createClienteByIdHandler(deps = {}) {
+  const getAdminDb = () => deps.adminDb || adminDb;
+  const checkPermission = deps.requirePermission || requirePermission;
 
-  try {
-    if (req.method === 'GET') {
-      // Obtener cliente por ID
-      const clienteRef = doc(db, 'clientes', id);
-      const clienteDoc = await getDoc(clienteRef);
+  return async function handler(req, res) {
+    const { id } = req.query || {};
+    const cleanId = String(id || '').trim();
 
-      if (!clienteDoc.exists()) {
-        return res.status(404).json({
-          success: false,
-          error: 'Cliente no encontrado'
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          id: clienteDoc.id,
-          ...clienteDoc.data()
-        }
+    if (!cleanId) {
+      return res.status(400).json({
+        success: false,
+        error: 'ID del cliente es requerido',
       });
+    }
 
-    } else if (req.method === 'DELETE') {
-      // Verificar que el cliente existe
-      const clienteRef = doc(db, 'clientes', id);
-      const clienteDoc = await getDoc(clienteRef);
+    const requiredPerm =
+      req.method === 'DELETE'
+        ? 'clientes.delete'
+        : req.method === 'PUT' || req.method === 'PATCH'
+        ? 'clientes.edit'
+        : 'clientes.view';
 
-      if (!clienteDoc.exists()) {
-        return res.status(404).json({
-          success: false,
-          error: 'Cliente no encontrado'
-        });
-      }
+    const actor = await checkPermission(req, res, requiredPerm);
+    if (!actor) return;
 
-      console.log(`🗑️ Iniciando eliminación en cascada para cliente: ${id}`);
+    const dbSvc = getAdminDb();
+    if (!dbSvc) {
+      return res.status(500).json({
+        success: false,
+        error: 'Servicio de base de datos no disponible.',
+      });
+    }
 
-      // ELIMINACIÓN EN CASCADA - Eliminar todos los datos relacionados
-      const deletionPromises = [];
+    const clienteRef = dbSvc.collection(PORTAL_COLLECTIONS.CLIENTES).doc(cleanId);
 
-      try {
-        // 1. Eliminar consultas del cliente
-        const consultasRef = collection(db, 'consultas');
-        const consultasQuery = query(consultasRef, where('clienteId', '==', id));
-        const consultasSnapshot = await getDocs(consultasQuery);
-
-        console.log(`📋 Encontradas ${consultasSnapshot.size} consultas para eliminar`);
-        consultasSnapshot.forEach(consultaDoc => {
-          deletionPromises.push(deleteDoc(consultaDoc.ref));
-        });
-
-        // 2. Eliminar consultas normales (drafts)
-        const consultasNormalesRef = collection(db, 'consultasNormales');
-        const consultasNormalesQuery = query(consultasNormalesRef, where('clienteId', '==', id));
-        const consultasNormalesSnapshot = await getDocs(consultasNormalesQuery);
-
-        console.log(`📝 Encontradas ${consultasNormalesSnapshot.size} consultas normales para eliminar`);
-        consultasNormalesSnapshot.forEach(consultaDoc => {
-          deletionPromises.push(deleteDoc(consultaDoc.ref));
-        });
-
-        // 3. Eliminar consultas deportivas (drafts)
-        const consultasDeportivasRef = collection(db, 'consultasDeportivas');
-        const consultasDeportivasQuery = query(consultasDeportivasRef, where('clienteId', '==', id));
-        const consultasDeportivasSnapshot = await getDocs(consultasDeportivasQuery);
-
-        console.log(`🏃‍♂️ Encontradas ${consultasDeportivasSnapshot.size} consultas deportivas para eliminar`);
-        consultasDeportivasSnapshot.forEach(consultaDoc => {
-          deletionPromises.push(deleteDoc(consultaDoc.ref));
-        });
-
-        // 4. Remover cliente de clases donde esté inscrito
-        const clasesRef = collection(db, 'clases');
-        const clasesQuery = query(clasesRef, where('participantes', 'array-contains', id));
-        const clasesSnapshot = await getDocs(clasesQuery);
-
-        console.log(`🎯 Encontradas ${clasesSnapshot.size} clases donde remover al cliente`);
-        for (const claseDoc of clasesSnapshot.docs) {
-          const claseData = claseDoc.data();
-          const participantesActualizados = claseData.participantes.filter(participanteId => participanteId !== id);
-
-          deletionPromises.push(
-            updateDoc(claseDoc.ref, {
-              participantes: participantesActualizados,
-              updatedAt: new Date().toISOString()
-            })
-          );
-        }
-
-        // 5. Eliminar paquetes del cliente
-        const paquetesRef = collection(db, 'paquetes');
-        const paquetesQuery = query(paquetesRef, where('clienteId', '==', id));
-        const paquetesSnapshot = await getDocs(paquetesQuery);
-
-        console.log(`📦 Encontrados ${paquetesSnapshot.size} paquetes para eliminar`);
-        paquetesSnapshot.forEach(paqueteDoc => {
-          deletionPromises.push(deleteDoc(paqueteDoc.ref));
-        });
-
-        // 6. Eliminar citas/agendas del cliente
-        const citasRef = collection(db, 'citas');
-        const citasQuery = query(citasRef, where('clienteId', '==', id));
-        const citasSnapshot = await getDocs(citasQuery);
-
-        console.log(`📅 Encontradas ${citasSnapshot.size} citas para eliminar`);
-        citasSnapshot.forEach(citaDoc => {
-          deletionPromises.push(deleteDoc(citaDoc.ref));
-        });
-
-        // 7. Eliminar historial clínico
-        const historialRef = collection(db, 'historialClinico');
-        const historialQuery = query(historialRef, where('clienteId', '==', id));
-        const historialSnapshot = await getDocs(historialQuery);
-
-        console.log(`🏥 Encontrados ${historialSnapshot.size} registros de historial clínico para eliminar`);
-        historialSnapshot.forEach(historialDoc => {
-          deletionPromises.push(deleteDoc(historialDoc.ref));
-        });
-
-        // Ejecutar todas las eliminaciones en paralelo
-        await Promise.all(deletionPromises);
-        console.log(`✅ Eliminados ${deletionPromises.length} documentos relacionados`);
-
-        // Finalmente, eliminar el cliente
-        await deleteDoc(clienteRef);
-        console.log(`✅ Cliente ${id} eliminado exitosamente`);
-
-        const deletedClientePayload = { id, ...clienteDoc.data() };
-        await queuePendingClienteDeletion(deletedClientePayload);
-
-        // Sincronizar con Science Chago como desactivacion remota.
-        // Science Chago contabiliza estas bajas dentro de "actualizados"
-        // porque recibe activo=false sobre el mismo ID.
-        let syncWarning = null;
-
-        try {
-          const syncResult = await syncClienteToScienceChago(deletedClientePayload, true);
-
-          if (!syncResult?.success) {
-            syncWarning = syncResult?.error || 'No se pudo sincronizar la baja con Science Chago';
-            console.error('Error syncing deletion to Science Chago:', syncWarning);
-            await incrementPendingClienteDeletionAttempt(id, syncWarning);
-          } else {
-            await markPendingClienteDeletionResult(id, { success: true });
-          }
-        } catch (syncError) {
-          console.error('Error syncing deletion to Science Chago:', syncError);
-          syncWarning = syncError.message;
-          await incrementPendingClienteDeletionAttempt(id, syncWarning);
+    try {
+      if (req.method === 'GET') {
+        const clienteDoc = await clienteRef.get();
+        if (!clienteDoc.exists) {
+          return res.status(404).json({
+            success: false,
+            error: 'Cliente no encontrado',
+          });
         }
 
         return res.status(200).json({
           success: true,
-          message: `Cliente eliminado exitosamente junto con ${deletionPromises.length} registros relacionados`,
-          warning: syncWarning
-        });
-
-      } catch (cascadeError) {
-        console.error('❌ Error durante eliminación en cascada:', cascadeError);
-        return res.status(500).json({
-          success: false,
-          error: `Error durante la eliminación: ${cascadeError.message}`
+          data: {
+            id: clienteDoc.id,
+            ...clienteDoc.data(),
+          },
         });
       }
 
-    } else if (req.method === 'PUT') {
-      // Actualizar cliente
-      const clienteRef = doc(db, 'clientes', id);
-      const clienteDoc = await getDoc(clienteRef);
-
-      if (!clienteDoc.exists()) {
-        return res.status(404).json({
-          success: false,
-          error: 'Cliente no encontrado'
-        });
-      }
-
-      const updateData = {
-        ...req.body,
-        updatedAt: new Date().toISOString()
-      };
-
-      await updateDoc(clienteRef, updateData);
-
-      // Obtener los datos completos del cliente después de actualizar
-      const updatedClienteDoc = await getDoc(clienteRef);
-      const clienteDataCompleto = updatedClienteDoc.data();
-
-      // Sincronizar con Science Chago
-      let syncWarning = null;
-
-      try {
-        const syncResult = await syncClienteToScienceChago({ id, ...clienteDataCompleto });
-
-        if (!syncResult?.success) {
-          syncWarning = syncResult?.error || 'No se pudo sincronizar con Science Chago';
+      if (req.method === 'PUT' || req.method === 'PATCH') {
+        const clienteDoc = await clienteRef.get();
+        if (!clienteDoc.exists) {
+          return res.status(404).json({
+            success: false,
+            error: 'Cliente no encontrado',
+          });
         }
-      } catch (syncError) {
-        console.error('Error syncing to Science Chago:', syncError);
-        syncWarning = syncError.message;
+
+        const existing = clienteDoc.data() || {};
+        const body = req.body || {};
+        const nowIso = new Date().toISOString();
+
+        // Excluir campos sensibles que nunca deben venir en PUT de perfil
+        const {
+          password: _pw,
+          confirmPassword: _cpw,
+          passwordHash: _ph,
+          salt: _s,
+          ...safeBody
+        } = body;
+
+        const updateData = {
+          ...safeBody,
+          updatedAt: nowIso,
+        };
+
+        let emailChanged = false;
+        let nextNormalizedEmail = normalizeEmail(existing.email);
+
+        if (body.email !== undefined) {
+          nextNormalizedEmail = normalizeEmail(body.email);
+          if (!nextNormalizedEmail || !EMAIL_REGEX.test(nextNormalizedEmail)) {
+            return res.status(400).json({
+              success: false,
+              error: 'Ingresa un correo electrónico válido.',
+            });
+          }
+
+          const prevEmail = normalizeEmail(existing.email);
+          emailChanged = nextNormalizedEmail !== prevEmail;
+
+          if (emailChanged) {
+            const matches = await findAllPortalUsersByEmail(nextNormalizedEmail, dbSvc);
+            const conflict = matches.some((m) => m.userId !== cleanId);
+            if (conflict) {
+              return res.status(409).json({
+                success: false,
+                error: 'Ya existe otro miembro registrado con este correo electrónico.',
+              });
+            }
+          }
+
+          updateData.email = nextNormalizedEmail;
+          updateData.emailLower = nextNormalizedEmail;
+        }
+
+        const prevActive = existing.status !== 'inactive' && existing.activo !== false;
+        const nextStatus =
+          body.status !== undefined
+            ? String(body.status)
+            : body.activo === false
+            ? 'inactive'
+            : existing.status || 'active';
+        const nextActive = nextStatus !== 'inactive' && body.activo !== false;
+        updateData.status = nextStatus;
+        updateData.activo = nextActive;
+
+        await clienteRef.update(updateData);
+
+        // Sincronizar credenciales y sesiones según cambios de correo o estado
+        const existingCred = await getPortalCredentials(cleanId, dbSvc);
+        if (emailChanged) {
+          if (existingCred) {
+            await dbSvc.collection(PORTAL_COLLECTIONS.CREDENTIALS).doc(cleanId).update({
+              email: nextNormalizedEmail,
+              updatedAt: nowIso,
+            });
+          }
+          const revoked = await revokeAllPortalSessionsForUser(cleanId, 'email_changed', dbSvc);
+          await logMemberAccessAudit(
+            {
+              action: 'member_email_changed',
+              clienteId: cleanId,
+              actor,
+              details: {
+                previousEmail: normalizeEmail(existing.email),
+                newEmail: nextNormalizedEmail,
+                revokedSessions: revoked,
+              },
+            },
+            dbSvc
+          );
+        }
+
+        if (prevActive && !nextActive) {
+          if (existingCred) {
+            await dbSvc.collection(PORTAL_COLLECTIONS.CREDENTIALS).doc(cleanId).update({
+              active: false,
+              updatedAt: nowIso,
+            });
+          }
+          const revoked = await revokeAllPortalSessionsForUser(cleanId, 'member_deactivated', dbSvc);
+          await logMemberAccessAudit(
+            {
+              action: 'member_access_suspended',
+              clienteId: cleanId,
+              actor,
+              details: { revokedSessions: revoked },
+            },
+            dbSvc
+          );
+        } else if (!prevActive && nextActive) {
+          if (existingCred) {
+            await dbSvc.collection(PORTAL_COLLECTIONS.CREDENTIALS).doc(cleanId).update({
+              active: true,
+              failedAttempts: 0,
+              lockedUntil: null,
+              updatedAt: nowIso,
+            });
+          }
+          await logMemberAccessAudit(
+            {
+              action: 'member_access_enabled',
+              clienteId: cleanId,
+              actor,
+              details: {},
+            },
+            dbSvc
+          );
+        }
+
+        return res.status(200).json({
+          success: true,
+          message: 'Cliente actualizado exitosamente',
+          data: {
+            id: cleanId,
+            ...existing,
+            ...updateData,
+          },
+        });
       }
 
-      return res.status(200).json({
-        success: true,
-        message: 'Cliente actualizado exitosamente',
-        warning: syncWarning
-      });
+      if (req.method === 'DELETE') {
+        const clienteDoc = await clienteRef.get();
+        if (!clienteDoc.exists) {
+          return res.status(404).json({
+            success: false,
+            error: 'Cliente no encontrado',
+          });
+        }
 
-    } else {
+        const existing = clienteDoc.data() || {};
+
+        // Revocar todas las sesiones del portal y eliminar credenciales sin borrar históricos comerciales/clínicos
+        const revokedCount = await revokeAllPortalSessionsForUser(
+          cleanId,
+          'member_deleted',
+          dbSvc
+        );
+
+        try {
+          const credRef = dbSvc.collection(PORTAL_COLLECTIONS.CREDENTIALS).doc(cleanId);
+          const credSnap = await credRef.get();
+          if (credSnap.exists) {
+            await credRef.delete();
+          }
+        } catch (_) {
+          // Continuar si no existían credenciales
+        }
+
+        await clienteRef.delete();
+
+        await logMemberAccessAudit(
+          {
+            action: 'member_deleted',
+            clienteId: cleanId,
+            actor,
+            details: {
+              email: normalizeEmail(existing.email),
+              revokedSessions: revokedCount,
+              historicalRecordsPreserved: true,
+            },
+          },
+          dbSvc
+        );
+
+        return res.status(200).json({
+          success: true,
+          message:
+            'Miembro eliminado y acceso revocado exitosamente. Los registros históricos comerciales y clínicos se conservaron.',
+          revokedSessions: revokedCount,
+        });
+      }
+
       return res.status(405).json({
         success: false,
-        error: 'Método no permitido'
+        error: 'Método no permitido',
+      });
+    } catch (error) {
+      console.error(`[api/clientes/${cleanId}] Error ${req.method}:`, error?.code || error?.message);
+      return res.status(500).json({
+        success: false,
+        error: 'Error interno del servidor',
       });
     }
-
-  } catch (error) {
-    console.error('Error en API de cliente:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Error interno del servidor: ' + error.message
-    });
-  }
+  };
 }
+
+export default createClienteByIdHandler();

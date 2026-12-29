@@ -5,6 +5,8 @@ import {
   UserIcon,
   PencilIcon,
 } from "@heroicons/react/24/outline";
+import { showErrorToast } from "@/utils/toast";
+import { confirmDialog } from "@/utils/dialogs";
 
 const UserList = ({ users, currentUserId, onUserUpdated, onEditUser }) => {
   const { user, userRole, ROLES } = useAuth();
@@ -60,27 +62,29 @@ const UserList = ({ users, currentUserId, onUserUpdated, onEditUser }) => {
         onUserUpdated();
       } else {
         const data = await response.json();
-        alert("Error: " + (data.message || "Error procesando solicitud"));
+        showErrorToast("Error: " + (data.message || "Error procesando solicitud"));
       }
     } catch (error) {
-      alert("Error de conexión");
+      showErrorToast("Error de conexión");
     } finally {
       setLoading((prev) => ({ ...prev, [userId]: false }));
     }
   };
 
-  const confirmAction = (userId, action, userName) => {
+  const confirmAction = async (userId, action, userName) => {
     const actions = {
       delete: "eliminar",
       disable: "deshabilitar",
       enable: "habilitar",
     };
 
-    if (
-      confirm(
-        `¿Estás seguro de que quieres ${actions[action]} al usuario ${userName}?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      title: `¿${actions[action] ? actions[action].charAt(0).toUpperCase() + actions[action].slice(1) : 'Confirmar'} usuario?`,
+      description: `¿Estás seguro de que quieres ${actions[action]} al usuario ${userName}?`,
+      confirmText: actions[action] ? actions[action].charAt(0).toUpperCase() + actions[action].slice(1) : 'Confirmar',
+      variant: action === 'delete' ? 'destructive' : action === 'disable' ? 'warning' : 'default',
+    });
+    if (confirmed) {
       handleUserAction(userId, action);
     }
   };

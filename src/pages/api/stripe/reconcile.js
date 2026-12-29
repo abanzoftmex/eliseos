@@ -4,17 +4,13 @@ import { db } from '../../../../lib/firebase';
 import { getSessionFromRequest } from '../../../../lib/portalAuth';
 import { applyPaidCheckoutSession } from '../../../../lib/stripe/applyCheckoutPayment';
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
 /**
  * POST /api/stripe/reconcile
  *
- * Red de seguridad SIN webhook: revisa las Checkout Sessions que el usuario inició
- * y que aún no se han aplicado (applied:false). Para cada una consulta su estado en
- * Stripe; si está pagada, aplica el pago (idempotente) y la marca como conciliada.
- *
- * La página /portal/estado-de-cuenta lo llama al cargar, así que cubre el caso en que
- * el cliente pagó pero cerró la pestaña antes de volver a la página de éxito.
+ * Red de seguridad SIN webhook: revisa las Checkout Sessions pendientes del usuario.
+ * Orden obligatorio:
+ * 1) Verificar método HTTP y sesión del portal (401 si no autenticado).
+ * 2) Si Stripe no está configurado, retornar 200 con stripeAvailable: false sin errores 500.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -26,6 +22,19 @@ export default async function handler(req, res) {
     if (!portalSession?.userId) {
       return res.status(401).json({ error: 'Sesión no válida' });
     }
+
+    const stripeKey = process.env.STRIPE_SECRET_KEY;
+    if (!stripeKey) {
+      return res.status(200).json({
+        ok: true,
+        stripeAvailable: false,
+        skipped: true,
+        checked: 0,
+        applied: 0,
+      });
+    }
+
+    const stripe = new Stripe(stripeKey);
 
     // Determinar colección del usuario
     let userCollection = 'clientes';
@@ -59,13 +68,11 @@ export default async function handler(req, res) {
         applied += r.applied;
         await updateDoc(d.ref, { applied: true, result: 'paid', updatedAt: serverTimestamp() });
       } else if (stripeSession.status === 'expired') {
-        // No se pagará: dejar de revisarla
         await updateDoc(d.ref, { applied: true, result: 'expired', updatedAt: serverTimestamp() });
       }
-      // status 'open' / payment_status 'unpaid' → se deja para el próximo intento
     }
 
-    return res.status(200).json({ ok: true, checked, applied });
+    return res.status(200).json({ ok: true, stripeAvailable: true, checked, applied });
   } catch (error) {
     console.error('Error en reconcile:', error);
     return res.status(500).json({ error: 'Error al reconciliar pagos' });

@@ -13,7 +13,6 @@ import {
   faDollarSign,
   faUser,
 } from "@fortawesome/free-solid-svg-icons";
-import useSucursalStore from "../../store/sucursalStore";
 
 const DayActivitiesSidePanel = ({
   isOpen,
@@ -26,7 +25,6 @@ const DayActivitiesSidePanel = ({
   deletingClasses = new Set(),
 }) => {
   const router = useRouter();
-  const sucursales = useSucursalStore((state) => state.sucursales);
 
   // Mapeo de días de la semana en español a número (0=Domingo, 1=Lunes, etc.)
   const diasSemanaMap = {
@@ -83,12 +81,6 @@ const DayActivitiesSidePanel = ({
       return timeA.localeCompare(timeB);
     });
   }, [selectedDate, allClasses]);
-
-  const getSucursalName = (sucursalId) => {
-    if (!sucursalId) return "Sin sucursal";
-    const sucursal = sucursales.find((s) => s.id === sucursalId);
-    return sucursal ? sucursal.name : sucursalId;
-  };
 
   const getTypeColor = (type) => {
     const colors = {
@@ -247,16 +239,6 @@ const DayActivitiesSidePanel = ({
                         <span>{clase.ubicacion}</span>
                       </div>
                     )}
-
-                    <div className="flex items-center gap-2 text-xs text-gray-600">
-                      <FontAwesomeIcon
-                        icon={faMapMarkerAlt}
-                        className="w-3 h-3 text-emerald-400"
-                      />
-                      <span className="text-emerald-600 font-medium">
-                        {getSucursalName(clase.sucursal)}
-                      </span>
-                    </div>
 
                     {clase.tipo === "grupal" && clase.maxParticipantes && (
                       <div className="flex items-center gap-2 text-xs text-gray-600">

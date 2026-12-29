@@ -2,6 +2,11 @@ import { doc, getDoc, collection, query, where, getDocs, collectionGroup } from 
 import { db } from '../../../../lib/firebase';
 import { getSessionFromRequest } from '../../../../lib/portalAuth';
 import { getClassById, assignUserToClass } from '../../../../lib/firebase/classesService';
+import {
+  isValidDateStr,
+  isPastDateStr,
+  isClassSlotInPast,
+} from '../../../utils/activityScheduleUtils';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -14,9 +19,18 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Sesión no válida' });
     }
 
-    const { classId, targetDate } = req.body;
+    const { classId, targetDate } = req.body || {};
     if (!classId || !targetDate) {
       return res.status(400).json({ error: 'ID de clase y fecha requeridos' });
+    }
+
+    const cleanDate = String(targetDate).trim();
+    if (!isValidDateStr(cleanDate)) {
+      return res.status(400).json({ error: 'Formato de fecha inválido (esperado YYYY-MM-DD).' });
+    }
+
+    if (isPastDateStr(cleanDate)) {
+      return res.status(400).json({ error: 'No es posible reservar clases en fechas pasadas.' });
     }
 
     // Verificar que la clase existe
@@ -26,6 +40,15 @@ export default async function handler(req, res) {
     }
 
     const classData = classResult.class;
+
+    // Validar que el horario de la clase para hoy no haya pasado ya
+    const slotHora =
+      classData.modoProgramacion === 'especifica'
+        ? classData.fechasEspecificas?.find((f) => f?.fecha === cleanDate)?.hora || classData.horaEspecifica
+        : classData.horaInicio;
+    if (isClassSlotInPast(cleanDate, slotHora)) {
+      return res.status(400).json({ error: 'Esta sesión ya comenzó o finalizó y no admite reservas.' });
+    }
 
     // ── Verificar cupo para esta fecha específica ────────────────────────────
     // ── Verificar cupo para esta fecha específica ────────────────────────────

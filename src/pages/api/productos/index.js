@@ -1,5 +1,6 @@
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth';
 
 /**
  * GET /api/productos
@@ -36,15 +37,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // Validar API Key
-  const apiKey = req.headers['x-api-key'];
-  const expectedKey = process.env.NEXT_PUBLIC_SCIENCE_CHAGO_API_KEY || 'science-chago-api-integration-key-2026';
-  
-  if (apiKey !== expectedKey) {
-    return res.status(401).json({ 
-      success: false, 
-      error: 'API key inválida o faltante' 
-    });
+  // Validar API Key (fail-closed)
+  if (!requireIntegrationApiKey(req, res)) {
+    return;
   }
 
   try {

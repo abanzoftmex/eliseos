@@ -1,38 +1,16 @@
 import { db } from '../../../../lib/firebase';
 import { addDoc, collection, getDocs, query, where, orderBy, limit as firestoreLimit } from 'firebase/firestore';
-import { syncClienteToScienceChago } from '../../../lib/scienceChago';
+import { requirePermission, requireAnyPermission } from '../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   try {
     if (req.method === 'POST') {
-      const clientData = {
-        ...req.body,
-        tipo: req.body?.tipo || 'cliente',
-        status: req.body?.status || 'active',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
+      const actor = await requirePermission(req, res, 'clientes.create');
+      if (!actor) return;
 
-      const docRef = await addDoc(collection(db, 'clientes'), clientData);
-
-      let syncWarning = null;
-
-      try {
-        const syncResult = await syncClienteToScienceChago({ id: docRef.id, ...clientData });
-
-        if (!syncResult?.success) {
-          syncWarning = syncResult?.error || 'No se pudo sincronizar con Science Chago';
-        }
-      } catch (syncError) {
-        console.error('Error syncing new cliente to Science Chago:', syncError);
-        syncWarning = syncError.message;
-      }
-
-      return res.status(201).json({
-        success: true,
-        id: docRef.id,
-        message: 'Cliente creado exitosamente',
-        warning: syncWarning
+      return res.status(400).json({
+        success: false,
+        error: 'El alta de miembros requiere credenciales de acceso. Utiliza POST /api/clientes/crear-miembro.',
       });
     }
 
@@ -40,7 +18,16 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    const { search = '', page = '1', pageSize = '12', sucursal = '', tipo = '', sortBy = 'nombre', simple = 'false' } = req.query;
+    const actor = await requireAnyPermission(req, res, [
+      'clientes.view',
+      'ventas.create',
+      'clases.enrollments.manage',
+      'finanzas.ingresos.view',
+      'finanzas.configuracion.manage',
+    ]);
+    if (!actor) return;
+
+    const { search = '', page = '1', pageSize = '12', tipo = '', sortBy = 'nombre', simple = 'false' } = req.query;
     const pageNum = parseInt(page);
     const pageSizeNum = parseInt(pageSize);
 
@@ -175,21 +162,6 @@ export default async function handler(req, res) {
           ocupacion.includes(searchNorm) ||
           numeroExpediente.includes(searchNorm) ||
           tipoUsuario.includes(searchNorm);
-      });
-    }
-
-    // Filtro por sucursal
-    if (sucursal && sucursal !== 'todas') {
-      resultData = resultData.filter(cliente => {
-        const sucursalesArray = Array.isArray(cliente.sucursales)
-          ? cliente.sucursales
-          : (cliente.sucursal ? [cliente.sucursal] : []);
-
-        if (sucursal === 'sin-sucursal') {
-          return sucursalesArray.length === 0;
-        }
-
-        return sucursalesArray.includes(sucursal);
       });
     }
 

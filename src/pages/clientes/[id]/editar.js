@@ -41,7 +41,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico', 'secretario'],
+      requiredPermission: 'clientes.edit',
     }
   };
 }

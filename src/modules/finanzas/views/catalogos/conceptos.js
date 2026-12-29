@@ -12,6 +12,8 @@ import {
   ArrowUpOnSquareIcon,
   PlusIcon,
 } from '@heroicons/react/24/outline';
+import { showErrorToast } from '@/utils/toast';
+import { confirmDialog } from '@/utils/dialogs';
 
 export default function ConceptosPage() {
   const { user, loading: authLoading, checkPermission } = useAuth();
@@ -75,11 +77,13 @@ export default function ConceptosPage() {
   };
 
   const handleDeleteConcept = async (concept) => {
-    if (
-      !confirm(
-        `¿Estás seguro de que deseas eliminar el concepto "${concept.name}"?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar concepto?",
+      description: `¿Estás seguro de que deseas eliminar el concepto "${concept.name}"?`,
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -87,7 +91,7 @@ export default function ConceptosPage() {
       await conceptService.delete(concept.id);
       await loadData(); // Reload the list
     } catch (error) {
-      alert(`Error al eliminar el concepto: ${error.message}`);
+      showErrorToast(`Error al eliminar el concepto: ${error.message}`);
     }
   };
 

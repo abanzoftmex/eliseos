@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useRouter } from "next/router";
 import { useAuth } from "../../context/AuthContext";
 
@@ -9,68 +9,49 @@ const RoleProtectedRoute = ({
 }) => {
   const {
     user,
-    userRole,
     roleLoading,
     loading,
     canUserAccessRoute,
     checkPermission,
   } = useAuth();
   const router = useRouter();
-  const [authorized, setAuthorized] = useState(false);
+
+  const isAuthorized = useMemo(() => {
+    if (loading || roleLoading || !user) return false;
+    if (requiredPermissions.length === 0) return true;
+    if (!canUserAccessRoute(router.pathname)) return false;
+
+    if (requireAll) {
+      return requiredPermissions.every((permission) =>
+        checkPermission(permission)
+      );
+    }
+    return requiredPermissions.some((permission) =>
+      checkPermission(permission)
+    );
+  }, [
+    loading,
+    roleLoading,
+    user,
+    router.pathname,
+    requiredPermissions,
+    requireAll,
+    canUserAccessRoute,
+    checkPermission,
+  ]);
 
   useEffect(() => {
-    const checkAuthorization = async () => {
-      // If still loading, don't make any decisions
-      if (loading || roleLoading) {
-        return;
-      }
+    if (loading || roleLoading) return;
+    if (!user) {
+      router.replace("/login");
+      return;
+    }
+    if (!isAuthorized) {
+      router.replace("/finanzas/dashboard");
+    }
+  }, [loading, roleLoading, user, isAuthorized, router]);
 
-      // If no user, redirect to login
-      if (!user) {
-        router.push("/login");
-        return;
-      }
-
-      // If no specific permissions required, just check if user exists
-      if (requiredPermissions.length === 0) {
-        setAuthorized(true);
-        return;
-      }
-
-      // Check route-based permissions
-      const currentPath = router.pathname;
-      if (!canUserAccessRoute(currentPath)) {
-        router.push("/finanzas/dashboard");
-        return;
-      }
-
-      // Check specific permissions
-      let hasAccess = false;
-      if (requireAll) {
-        // User must have ALL required permissions
-        hasAccess = requiredPermissions.every((permission) =>
-          checkPermission(permission)
-        );
-      } else {
-        // User must have AT LEAST ONE of the required permissions
-        hasAccess = requiredPermissions.some((permission) =>
-          checkPermission(permission)
-        );
-      }
-
-      if (hasAccess) {
-        setAuthorized(true);
-      } else {
-        // Redirect to dashboard if no access
-        router.push("/finanzas/dashboard");
-      }
-    };
-
-    checkAuthorization();
-  }, [user, userRole, loading, roleLoading, router.pathname]);
-
-  // Show loading while checking authentication and authorization
-  if (loading || roleLoading || !authorized) {
+  if (loading || roleLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="text-center">
@@ -79,6 +60,10 @@ const RoleProtectedRoute = ({
         </div>
       </div>
     );
+  }
+
+  if (!user || !isAuthorized) {
+    return null;
   }
 
   return children;

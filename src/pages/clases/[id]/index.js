@@ -24,7 +24,6 @@ import {
 
 import DataTable from '../../../components/common/DataTable';
 import AgregarParticipantesModal from '../../../components/AgregarParticipantesModal';
-import useSucursalStore from '../../../store/sucursalStore';
 import {
   getClassById,
   getClassAssignedUsers,
@@ -34,18 +33,11 @@ import {
   formatPrice,
   formatDateTime
 } from '../../../../lib/firebase/classesService';
+import { confirmDialog } from '../../../utils/dialogs';
 
 function ClassDetailPage({ classData, initialUsers, initialPagination, initialFilters }) {
   const router = useRouter();
   const { id: classId } = router.query;
-  const sucursales = useSucursalStore((state) => state.sucursales);
-
-  // Función para obtener el nombre de la sucursal
-  const getSucursalName = (sucursalId) => {
-    if (!sucursalId) return 'Sin sucursal';
-    const sucursal = sucursales.find(s => s.id === sucursalId);
-    return sucursal ? sucursal.name : sucursalId;
-  };
 
   const [users, setUsers] = useState(initialUsers || []);
   const [pagination, setPagination] = useState(initialPagination || {
@@ -118,7 +110,13 @@ function ClassDetailPage({ classData, initialUsers, initialPagination, initialFi
   const handleRemoveUser = async (user) => {
     const confirmMessage = `¿Estás seguro de que quieres eliminar a "${user.name}" de esta clase?`;
 
-    if (!window.confirm(confirmMessage)) {
+    const confirmed = await confirmDialog({
+      title: '¿Remover usuario de la clase?',
+      description: confirmMessage,
+      confirmText: 'Remover',
+      variant: 'destructive',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -408,10 +406,6 @@ function ClassDetailPage({ classData, initialUsers, initialPagination, initialFi
                       </div>
                     )}
                     <div className="flex items-center">
-                      <FontAwesomeIcon icon={faMapMarkerAlt} className="w-4 h-4 mr-1 text-emerald-600" />
-                      <span className="font-semibold text-emerald-700">{getSucursalName(classData.sucursal)}</span>
-                    </div>
-                    <div className="flex items-center">
                       <FontAwesomeIcon icon={faUsers} className="w-4 h-4 mr-1 text-cyan-600" />
                       <span>{pagination.totalItems} participante{pagination.totalItems !== 1 ? 's' : ''}</span>
                       {classData.maxParticipantes > 1 && (
@@ -674,7 +668,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'clases.view',
         activeSection: "clases"
       }
     };

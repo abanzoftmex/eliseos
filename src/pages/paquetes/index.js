@@ -8,21 +8,17 @@ import PackageCard from '../../components/packages/PackageCard';
 import PackageDetailPanel from '../../components/packages/PackageDetailPanel';
 import ViewToggle from '../../components/common/ViewToggle';
 import useViewStore from '../../store/viewStore';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
-import { MapPinIcon } from '@heroicons/react/24/solid';
 import {
   getPackages,
   deletePackage,
   getPackageAssignmentCounts,
   formatPrice
 } from '../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../utils/dialogs';
 
 function PaquetesPage() {
   const router = useRouter();
   const { viewMode } = useViewStore();
-  const selectedSucursal = useSucursalStore(state => state.selectedSucursal);
-  const getSucursal = useSucursalStore(state => state.getSucursal);
-  const sucursales = useSucursalStore(state => state.sucursales);
   const [packages, setPackages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -152,31 +148,13 @@ function PaquetesPage() {
     return labels[targetAudience] || targetAudience || 'No especificado';
   };
 
-  // Helper para obtener nombres de sucursales de un paquete
-  const getPackageSucursalesNames = (pkg) => {
-    if (!pkg.sucursales || pkg.sucursales.length === 0) {
-      return 'Todas las sucursales';
-    }
-    return pkg.sucursales
-      .map(sucId => {
-        const suc = sucursales.find(s => s.id === sucId);
-        return suc ? suc.name : sucId;
-      })
-      .join(', ');
-  };
-
   const filteredPackages = packages.filter(pkg => {
     const matchesSearch = pkg.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       pkg.description.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesType = typeFilter === 'todos' || pkg.tipo === typeFilter;
 
-    // Filtrado por sucursal
-    const matchesSucursal = selectedSucursal === ALL_SUCURSALES_ID ||
-      (!pkg.sucursales || pkg.sucursales.length === 0) ||
-      pkg.sucursales.includes(selectedSucursal);
-
-    return matchesSearch && matchesType && matchesSucursal;
+    return matchesSearch && matchesType;
   });
 
   // Calcular paginación
@@ -188,7 +166,7 @@ function PaquetesPage() {
   // Resetear a página 1 cuando cambien los filtros
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, typeFilter, selectedSucursal]);
+  }, [searchTerm, typeFilter]);
 
   // Función para generar números de página inteligentes
   const getPageNumbers = () => {
@@ -254,21 +232,9 @@ function PaquetesPage() {
                   <FontAwesomeIcon icon={faPackage} className="w-8 h-8 text-[#1c4040]" />
                   Gestión de Paquetes / Planes
                 </h1>
-                {/* Badge de sucursal activa */}
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-medium ${
-                  selectedSucursal === ALL_SUCURSALES_ID 
-                    ? 'bg-gray-100 text-gray-700 border border-gray-300'
-                    : 'bg-[#e8f2f2] text-[#1c4040] border border-[#c6dfdf]'
-                }`}>
-                  <MapPinIcon className="w-4 h-4" />
-                  {getSucursal(selectedSucursal)?.name || 'Todas'}
-                </span>
               </div>
               <p className="text-sm text-gray-500 mt-1">
-                {selectedSucursal === ALL_SUCURSALES_ID 
-                  ? 'Mostrando paquetes de todas las sucursales'
-                  : `Mostrando paquetes de ${getSucursal(selectedSucursal)?.name}`
-                }
+                Administra los paquetes y planes disponibles
               </p>
             </div>
           </div>
@@ -334,19 +300,8 @@ function PaquetesPage() {
               <div className="flex gap-6 text-sm text-gray-600">
                 <div className="text-center">
                   <div className="text-2xl font-bold text-slate-700">{filteredPackages.length}</div>
-                  <div>
-                    {selectedSucursal === ALL_SUCURSALES_ID 
-                      ? 'Paquetes / Planes' 
-                      : `En ${getSucursal(selectedSucursal)?.name}`
-                    }
-                  </div>
+                  <div>Paquetes / Planes</div>
                 </div>
-                {selectedSucursal !== ALL_SUCURSALES_ID && (
-                  <div className="text-center">
-                    <div className="text-2xl font-bold text-gray-400">{packages.length}</div>
-                    <div>Total general</div>
-                  </div>
-                )}
                 <div className="text-center">
                   <div className="text-2xl font-bold text-cyan-600">
                     {totalActiveAssignments}
@@ -461,13 +416,6 @@ function PaquetesPage() {
                               {getAudienceLabel(pkg.targetAudience)}
                             </span>
                           </div>
-                          {/* Sucursales del paquete */}
-                          <div className="flex items-start gap-2 pt-1">
-                            <FontAwesomeIcon icon={faLocationDot} className="w-4 h-4 text-cyan-500 mt-0.5 flex-shrink-0" />
-                            <span className="text-xs text-gray-600 line-clamp-2">
-                              {getPackageSucursalesNames(pkg)}
-                            </span>
-                          </div>
                         </div>
                       </div>
                       {/* Botones de acción */}
@@ -519,12 +467,18 @@ function PaquetesPage() {
                           {/* Eliminar */}
                           <div className="relative group">
                             <button
-                              onClick={() => {
+                              onClick={async () => {
                                 const usersCount = assignedCounts[pkg.id] || 0;
                                 const confirmMessage = usersCount > 0
                                   ? `¿Estás seguro de eliminar el paquete "${pkg.name}"?\n\nEste paquete está asignado a ${usersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
                                   : `¿Estás seguro de eliminar el paquete "${pkg.name}"?\n\nEsta acción no se puede deshacer.`;
-                                if (window.confirm(confirmMessage)) {
+                                const confirmed = await confirmDialog({
+                                  title: '¿Eliminar paquete?',
+                                  description: confirmMessage,
+                                  confirmText: 'Eliminar',
+                                  variant: 'destructive',
+                                });
+                                if (confirmed) {
                                   handleDeletePackage(pkg.id);
                                 }
                               }}
@@ -568,9 +522,6 @@ function PaquetesPage() {
                         </th>
                         <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Clientes
-                        </th>
-                        <th scope="col" className="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                          Sucursales
                         </th>
                         <th scope="col" className="px-6 py-3 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">
                           Estado
@@ -634,16 +585,6 @@ function PaquetesPage() {
                             </span>
                           </td>
 
-                          {/* Columna: Sucursales */}
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-1.5 max-w-[180px]">
-                              <FontAwesomeIcon icon={faLocationDot} className="w-3.5 h-3.5 text-cyan-500 flex-shrink-0" />
-                              <span className="text-xs text-gray-600 truncate" title={getPackageSucursalesNames(pkg)}>
-                                {getPackageSucursalesNames(pkg)}
-                              </span>
-                            </div>
-                          </td>
-
                           {/* Columna: Estado */}
                           <td className="px-6 py-4 whitespace-nowrap text-center">
                             <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold ${pkg.isActive
@@ -704,12 +645,18 @@ function PaquetesPage() {
                               {/* Eliminar */}
                               <div className="relative group">
                                 <button
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const usersCount = assignedCounts[pkg.id] || 0;
                                     const confirmMessage = usersCount > 0
-                                      ? `¿Estás seguro de eliminar el paquete \"${pkg.name}\"?\n\nEste paquete está asignado a ${usersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
-                                      : `¿Estás seguro de eliminar el paquete \"${pkg.name}\"?\n\nEsta acción no se puede deshacer.`;
-                                    if (window.confirm(confirmMessage)) {
+                                      ? `¿Estás seguro de eliminar el paquete "${pkg.name}"?\n\nEste paquete está asignado a ${usersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
+                                      : `¿Estás seguro de eliminar el paquete "${pkg.name}"?\n\nEsta acción no se puede deshacer.`;
+                                    const confirmed = await confirmDialog({
+                                      title: '¿Eliminar paquete?',
+                                      description: confirmMessage,
+                                      confirmText: 'Eliminar',
+                                      variant: 'destructive',
+                                    });
+                                    if (confirmed) {
                                       handleDeletePackage(pkg.id);
                                     }
                                   }}
@@ -897,7 +844,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico'], // Admin y médicos pueden gestionar paquetes
+      requiredPermission: 'paquetes.view',
       activeSection: "paquetes"
     }
   };

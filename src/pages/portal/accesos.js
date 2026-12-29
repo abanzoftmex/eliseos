@@ -57,7 +57,7 @@ function AccesosContent() {
           </div>
           <div>
             <h1 className="text-4xl font-black text-science-900 tracking-tight">Mis Accesos</h1>
-            <p className="text-science-500 font-medium mt-1">Historial de entradas a nuestras sedes</p>
+            <p className="text-science-500 font-medium mt-1">Historial de entradas al gimnasio</p>
           </div>
         </div>
       </div>

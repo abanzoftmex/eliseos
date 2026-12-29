@@ -17,7 +17,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico']
+      requiredPermission: 'directorio.create'
     }
   };
 }

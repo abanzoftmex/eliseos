@@ -4,6 +4,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../../lib/firebase';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTimes, faChevronLeft, faChevronRight, faSave, faCheck } from '@fortawesome/free-solid-svg-icons';
+import { showSuccessToast, showErrorToast } from '../utils/toast';
 
 const ConsultaNormalWizard = ({ isOpen, onClose, selectedClient, currentUser, existingDraft = null }) => {
   // Estado principal del formulario
@@ -313,10 +314,10 @@ const ConsultaNormalWizard = ({ isOpen, onClose, selectedClient, currentUser, ex
 
       await setDoc(doc(db, 'consultasNormales', draftId), draftData, { merge: true });
       
-      alert('Borrador guardado exitosamente ✅');
+      showSuccessToast('Borrador guardado exitosamente');
     } catch (error) {
       console.error('Error guardando borrador:', error);
-      alert('Error al guardar borrador');
+      showErrorToast('Error al guardar borrador');
     } finally {
       setIsLoading(false);
     }
@@ -455,7 +456,7 @@ const ConsultaNormalWizard = ({ isOpen, onClose, selectedClient, currentUser, ex
       }, 2000);
     } catch (error) {
       console.error('Error finalizando consulta:', error);
-      alert('Error al finalizar consulta');
+      showErrorToast('Error al finalizar consulta');
     } finally {
       setIsLoading(false);
     }

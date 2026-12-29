@@ -2,11 +2,11 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import AdminLayout from '@finanzas/components/layout/AdminLayout';
 import { UsersIcon, ArrowPathIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
+import { showSuccessToast, showErrorToast } from '@/utils/toast';
 
 export default function ClientesPage() {
   const router = useRouter();
   const [clientes, setClientes] = useState([]);
-  const [sucursales, setSucursales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [initialized, setInitialized] = useState(false);
@@ -14,7 +14,6 @@ export default function ClientesPage() {
   // Leer filtros desde la URL
   const searchTerm = router.query.search || '';
   const filters = {
-    sucursal: router.query.sucursal || '',
     tipo: router.query.tipo || ''
   };
 
@@ -22,7 +21,6 @@ export default function ClientesPage() {
   const updateURL = useCallback((newFilters) => {
     const query = {};
     if (newFilters.search) query.search = newFilters.search;
-    if (newFilters.sucursal) query.sucursal = newFilters.sucursal;
     if (newFilters.tipo) query.tipo = newFilters.tipo;
     
     router.replace({
@@ -39,34 +37,12 @@ export default function ClientesPage() {
     updateURL({ search: searchTerm, ...newFilters });
   };
 
-  const fetchSucursales = useCallback(async () => {
-    try {
-      const response = await fetch('/api/sucursales');
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const data = await response.json();
-
-      if (data.success && Array.isArray(data.data)) {
-        setSucursales(data.data);
-      } else {
-        setSucursales([]);
-      }
-    } catch (error) {
-      console.error('Error:', error);
-      setSucursales([]);
-    }
-  }, []);
-
   const fetchClientes = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
       params.append('pageSize', '1000');
       
-      if (filters.sucursal) params.append('sucursal', filters.sucursal);
       if (filters.tipo) params.append('tipo', filters.tipo);
 
       const response = await fetch(`/api/clientes?${params.toString()}`);
@@ -89,29 +65,13 @@ export default function ClientesPage() {
     } finally {
       setLoading(false);
     }
-  }, [filters.sucursal, filters.tipo]);
-
-  useEffect(() => {
-    fetchSucursales();
-  }, [fetchSucursales]);
+  }, [filters.tipo]);
 
   useEffect(() => {
     if (router.isReady) {
       fetchClientes();
     }
   }, [router.isReady, fetchClientes]);
-
-  const getSucursalName = (sucursalId) => {
-    if (!sucursalId) return '-';
-    const sucursal = sucursales.find(s => s.id === sucursalId);
-    return sucursal ? sucursal.name : sucursalId;
-  };
-
-  // Obtener nombres de múltiples sucursales
-  const getSucursalesNames = (sucursalesArray) => {
-    if (!Array.isArray(sucursalesArray) || sucursalesArray.length === 0) return '-';
-    return sucursalesArray.map(id => getSucursalName(id)).join(', ');
-  };
 
   // Filtrar clientes por búsqueda
   const filteredClientes = clientes.filter(cliente => {
@@ -121,12 +81,10 @@ export default function ClientesPage() {
     const nombreCompleto = [cliente.nombre, cliente.apellidoPaterno, cliente.apellidoMaterno].filter(Boolean).join(' ').toLowerCase();
     const email = (cliente.email || '').toLowerCase();
     const telefono = (cliente.telefono || '').toLowerCase();
-    const sucursalesNames = getSucursalesNames(cliente.sucursales).toLowerCase();
     
     return nombreCompleto.includes(search) || 
            email.includes(search) || 
-           telefono.includes(search) ||
-           sucursalesNames.includes(search);
+           telefono.includes(search);
   });
 
   const handleSync = async () => {
@@ -148,18 +106,18 @@ export default function ClientesPage() {
       if (data.success && data.results.clientes) {
         // Verificar si hay un error en los resultados
         if (data.results.clientes.error) {
-          alert('❌ Error en la sincronización de clientes: ' + data.results.clientes.error);
+          showErrorToast('Error en la sincronización de clientes: ' + data.results.clientes.error);
         } else {
           const { created, updated, errors } = data.results.clientes;
-          alert(`✅ Sincronización completada:\n${created} clientes creados\n${updated} clientes actualizados\n${errors.length} errores`);
+          showSuccessToast(`Sincronización completada:\n${created} clientes creados\n${updated} clientes actualizados\n${errors.length} errores`);
           await fetchClientes();
         }
       } else {
-        alert('❌ Error en la sincronización: ' + (data.error || 'Error desconocido'));
+        showErrorToast('Error en la sincronización: ' + (data.error || 'Error desconocido'));
       }
     } catch (error) {
       console.error('Error al sincronizar:', error);
-      alert('❌ Error de conexión al sincronizar');
+      showErrorToast('Error de conexión al sincronizar');
     } finally {
       setSyncing(false);
     }
@@ -211,7 +169,7 @@ export default function ClientesPage() {
             </div>
             <input
               type="text"
-              placeholder="Buscar por nombre, email, teléfono o sucursal..."
+              placeholder="Buscar por nombre, email o teléfono..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -222,24 +180,6 @@ export default function ClientesPage() {
         {/* Filters */}
         <div className="bg-white shadow rounded-lg p-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Sucursal
-              </label>
-              <select
-                value={filters.sucursal}
-                onChange={(e) => setFilters({ ...filters, sucursal: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              >
-                <option value="">Todas</option>
-                {sucursales.map(sucursal => (
-                  <option key={sucursal.id} value={sucursal.id}>
-                    {sucursal.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Tipo
@@ -283,9 +223,6 @@ export default function ClientesPage() {
                       Teléfono
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Sucursales
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Tipo
                     </th>
                   </tr>
@@ -303,22 +240,6 @@ export default function ClientesPage() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm text-gray-900">{cliente.telefono || '-'}</div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="text-sm text-gray-900">
-                          {Array.isArray(cliente.sucursales) && cliente.sucursales.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {cliente.sucursales.map((sucursalId, idx) => (
-                                <span 
-                                  key={idx}
-                                  className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800"
-                                >
-                                  {getSucursalName(sucursalId)}
-                                </span>
-                              ))}
-                            </div>
-                          ) : '-'}
-                        </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${

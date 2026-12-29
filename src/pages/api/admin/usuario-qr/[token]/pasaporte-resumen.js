@@ -3,18 +3,18 @@ import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { getOrCreatePassport } from '@/lib/firebase/passportService';
 import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { requireAnyPermission } from '../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  const actor = await requireAnyPermission(req, res, [
+    'accesos.qr.validate',
+    'clientes.passport.manage',
+  ]);
+  if (!actor) return;
 
   const { token, year = PASSPORT_DEFAULT_YEAR } = req.query;
   if (!token) return res.status(400).json({ error: 'Token requerido' });

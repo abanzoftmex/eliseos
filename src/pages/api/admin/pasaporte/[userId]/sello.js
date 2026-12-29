@@ -1,14 +1,11 @@
 // src/pages/api/admin/pasaporte/[userId]/sello.js
 import { assignStamp, revokeStamp } from '@/lib/firebase/passportService';
 import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { requirePermission } from '../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  const actor = await requirePermission(req, res, 'clientes.passport.manage');
+  if (!actor) return;
 
   const { userId } = req.query;
   if (!userId) {
@@ -16,9 +13,9 @@ export default async function handler(req, res) {
   }
 
   const adminInfo = {
-    role: authRole,
-    name: req.body?.adminName || authRole || 'Administrador',
-    id: req.body?.adminId || 'admin'
+    role: actor.rol,
+    name: actor.nombre || actor.email || 'Staff',
+    id: actor.uid,
   };
 
   if (req.method === 'POST') {

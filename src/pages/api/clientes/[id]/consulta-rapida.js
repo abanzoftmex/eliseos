@@ -1,5 +1,6 @@
 import { db } from '../../../../../lib/firebase';
 import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, orderBy } from 'firebase/firestore';
+import { requirePermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
     const { id: clienteId } = req.query;
@@ -7,6 +8,10 @@ export default async function handler(req, res) {
     if (!clienteId) {
         return res.status(400).json({ success: false, error: 'ID de cliente requerido' });
     }
+
+    const requiredPerm = req.method === 'GET' ? 'clientes.clinical.view' : 'clientes.clinical.edit';
+    const actor = await requirePermission(req, res, requiredPerm);
+    if (!actor) return;
 
     try {
         switch (req.method) {

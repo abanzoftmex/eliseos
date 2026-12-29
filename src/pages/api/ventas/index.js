@@ -1,5 +1,6 @@
 import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth';
 
 /**
  * GET /api/ventas
@@ -49,15 +50,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // Validar API Key
-  const apiKey = req.headers['x-api-key'];
-  const expectedKey = process.env.NEXT_PUBLIC_SCIENCE_CHAGO_API_KEY || 'science-chago-api-integration-key-2026';
-  
-  if (apiKey !== expectedKey) {
-    return res.status(401).json({ 
-      success: false, 
-      error: 'API key inválida o faltante' 
-    });
+  // Validar API Key (fail-closed)
+  if (!requireIntegrationApiKey(req, res)) {
+    return;
   }
 
   try {
@@ -69,19 +64,13 @@ export default async function handler(req, res) {
       tipoProducto, 
       planId, 
       tipoPlan,
-      sucursalId,
       limit: limitParam 
     } = req.query;
 
     const limitValue = parseInt(limitParam) || 1000;
 
     // Construir query base
-    let constraints = [orderBy('createdAt', 'desc')];
-    
-    // Filtro por sucursal (se puede aplicar directamente en Firestore)
-    if (sucursalId && sucursalId !== 'Todas') {
-      constraints.unshift(where('sucursalId', '==', sucursalId));
-    }
+    const constraints = [orderBy('createdAt', 'desc')];
 
     const ventasRef = collection(db, 'ventas');
     const q = query(ventasRef, ...constraints);
@@ -191,7 +180,6 @@ export default async function handler(req, res) {
         tipoProducto: tipoProducto || null,
         planId: planId || null,
         tipoPlan: tipoPlan || null,
-        sucursalId: sucursalId || null,
         limit: limitValue
       }
     });

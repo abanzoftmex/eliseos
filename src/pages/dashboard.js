@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import useAuthStore from '../store/authStore';
-import { hasPermission } from '../utils/permissionsUtils';
 import { db } from '../../lib/firebase';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { 
@@ -22,7 +21,7 @@ import {
 
 function DashboardPage({ initialData }) {
   const router = useRouter();
-  const { userRole } = useAuthStore();
+  const { hasAccess } = useAuthStore();
   const [totalClientes, setTotalClientes] = useState(initialData?.totalClientes || 0);
   const [patientsWithForms, setPatientsWithForms] = useState(initialData?.patientsWithForms || 0);
   const [totalProfessionals, setTotalProfessionals] = useState(initialData?.totalProfessionals || 0);
@@ -195,8 +194,8 @@ function DashboardPage({ initialData }) {
     }
   ];
 
-  const visibleStatistics = statistics.filter(stat => hasPermission(userRole, stat.permission));
-  const visibleQuickActions = quickActions.filter(action => hasPermission(userRole, action.permission));
+  const visibleStatistics = statistics.filter(stat => hasAccess(stat.permission));
+  const visibleQuickActions = quickActions.filter(action => hasAccess(action.permission));
 
   return (
     <div className="max-w-7xl mx-auto space-y-10">

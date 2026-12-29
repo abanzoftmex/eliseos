@@ -12,35 +12,24 @@ import {
   faMobileAlt,
   faEdit,
   faTrash,
+  faClock,
 } from '@fortawesome/free-solid-svg-icons';
 import ConfirmDeleteModal from '../ConfirmDeleteModal';
 import useViewStore from '../../store/viewStore';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 import DirectorioSkeleton from '../common/DirectorioSkeleton';
 import { showSuccessToast, showErrorToast } from '../../utils/toast';
+import useAuthStore from '../../store/authStore';
 
 const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
   const router = useRouter();
   const { viewMode } = useViewStore();
-  const sucursales = useSucursalStore((state) => state.sucursales);
+  const { hasAccess, isMaster } = useAuthStore();
+  const canCreateStaff = isMaster || hasAccess('directorio.create');
+  const canViewSchedules = isMaster || hasAccess('directorio.schedules.view');
   const [profesionales, setProfesionales] = useState(initialProfesionales);
   const [profesionalesLoading, setProfesionalesLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [hasInitialData, setHasInitialData] = useState(initialProfesionales.length > 0);
-
-  // Helper para obtener nombres de sucursales
-  const getSucursalesNames = (profesional) => {
-    const sucursalesArray = Array.isArray(profesional.sucursales) 
-      ? profesional.sucursales 
-      : (profesional.sucursal ? [profesional.sucursal] : []);
-    
-    if (sucursalesArray.length === 0) return ['Sin sucursal'];
-    
-    return sucursalesArray.map(sucursalId => {
-      const sucursal = sucursales.find(s => s.id === sucursalId);
-      return sucursal ? sucursal.name : sucursalId;
-    });
-  };
 
   // Estados para eliminación
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -120,36 +109,15 @@ const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
     };
   }, [searchTerm, initialProfesionales, hasInitialData]);
 
-  const selectedSucursal = useSucursalStore((state) => state.selectedSucursal);
-
-  // Filtrar profesionales en tiempo real basándose en el término de búsqueda y sucursal
+  // Filtrar profesionales en tiempo real basándose en el término de búsqueda
   const filteredProfesionales = useMemo(() => {
-    let data = [];
-
     // Si estamos buscando o no hay datos iniciales, usar los datos del estado
     if (searchTerm.trim() || initialProfesionales.length === 0) {
-      data = profesionales;
-    } else {
-      // Si no hay búsqueda y tenemos datos iniciales, usar esos datos sin filtrar
-      data = profesionales.length > 0 ? profesionales : initialProfesionales;
+      return profesionales;
     }
-
-    // Filtrar por sucursal
-    if (selectedSucursal && selectedSucursal !== ALL_SUCURSALES_ID) {
-      console.log('🔍 Filtrando por sucursal:', selectedSucursal);
-      console.log('📋 Profesionales antes de filtrar:', data.map(p => ({ nombre: p.nombre, sucursales: p.sucursales, sucursal: p.sucursal })));
-      data = data.filter(p => {
-        // Manejar tanto el formato nuevo (array) como el antiguo (string)
-        const sucursalesArray = Array.isArray(p.sucursales) 
-          ? p.sucursales 
-          : (p.sucursal ? [p.sucursal] : []);
-        return sucursalesArray.includes(selectedSucursal);
-      });
-      console.log('✅ Profesionales después de filtrar:', data.map(p => ({ nombre: p.nombre, sucursales: p.sucursales })));
-    }
-
-    return data;
-  }, [profesionales, searchTerm, initialProfesionales, selectedSucursal]);
+    // Si no hay búsqueda y tenemos datos iniciales, usar esos datos sin filtrar
+    return profesionales.length > 0 ? profesionales : initialProfesionales;
+  }, [profesionales, searchTerm, initialProfesionales]);
 
   // Calcular la paginación
   const totalPages = Math.ceil(filteredProfesionales.length / itemsPerPage);
@@ -269,20 +237,33 @@ const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
   return (
     <>
       {/* Header row */}
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
         <p className="text-base text-gray-500">
           {(profesionalesLoading || searchLoading)
             ? 'Cargando...'
             : `${filteredProfesionales.length} integrante${filteredProfesionales.length === 1 ? '' : 's'} de personal interno${searchTerm ? ` para "${searchTerm}"` : ''}`
           }
         </p>
-        <button
-          onClick={() => router.push('/directorio/nuevo')}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1c4040] hover:bg-[#143030] text-white text-base font-medium rounded-lg transition-colors shadow-sm"
-        >
-          <FontAwesomeIcon icon={faPlus} className="w-4 h-4 text-[#c2ef03]" />
-          Nuevo Coach / Staff
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canViewSchedules && (
+            <button
+              onClick={() => router.push('/directorio/horarios')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f4f8f8] text-[#1c4040] border border-[#1c4040]/30 text-sm sm:text-base font-medium rounded-lg transition-colors shadow-sm"
+            >
+              <FontAwesomeIcon icon={faClock} className="w-4 h-4 text-[#1c4040]" />
+              Horarios de Coaches
+            </button>
+          )}
+          {canCreateStaff && (
+            <button
+              onClick={() => router.push('/directorio/nuevo')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1c4040] hover:bg-[#143030] text-white text-sm sm:text-base font-medium rounded-lg transition-colors shadow-sm"
+            >
+              <FontAwesomeIcon icon={faPlus} className="w-4 h-4 text-[#c2ef03]" />
+              Nuevo Coach / Staff
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Content area */}
@@ -365,9 +346,6 @@ const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
                         {profesional.area && (
                           <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-purple-50 text-purple-600">{profesional.area}</span>
                         )}
-                        {getSucursalesNames(profesional).map((nombre, idx) => (
-                          <span key={idx} className="px-2.5 py-1 rounded-md text-xs font-medium bg-gray-50 text-gray-500">{nombre}</span>
-                        ))}
                       </div>
 
                       <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-2">
@@ -398,7 +376,6 @@ const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Profesional</th>
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Especialidad</th>
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Contacto</th>
-                      <th className="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider min-w-[180px]">Sucursales</th>
                       <th className="px-5 py-3 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider">Área</th>
                       <th className="px-5 py-3 text-center text-xs font-semibold text-gray-400 uppercase tracking-wider">Estado</th>
                       <th className="px-5 py-3 w-24"></th>
@@ -432,13 +409,6 @@ const DirectorioContent = ({ searchTerm = '', initialProfesionales = [] }) => {
                         <td className="px-5 py-3.5">
                           <div className="text-sm text-gray-600 truncate max-w-[200px]">{profesional.email || '—'}</div>
                           {profesional.telefonoContacto && <div className="text-xs text-gray-400 mt-0.5">{profesional.telefonoContacto}</div>}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <div className="flex flex-wrap gap-1">
-                            {getSucursalesNames(profesional).map((nombre, idx) => (
-                              <span key={idx} className="px-2.5 py-1 rounded-md text-xs font-medium bg-gray-50 text-gray-500">{nombre}</span>
-                            ))}
-                          </div>
                         </td>
                         <td className="px-5 py-3.5">
                           {profesional.area ? (

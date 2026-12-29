@@ -1,5 +1,6 @@
 import { getDocs, collectionGroup, query, orderBy, getDoc, doc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth';
 
 // Mapeo de nombres completos a valores de BD
 const TIPO_PLAN_MAP = {
@@ -57,15 +58,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // Validar API Key
-  const apiKey = req.headers['x-api-key'];
-  const expectedKey = process.env.NEXT_PUBLIC_SCIENCE_CHAGO_API_KEY || 'science-chago-api-integration-key-2026';
-  
-  if (apiKey !== expectedKey) {
-    return res.status(401).json({ 
-      success: false, 
-      error: 'API key inválida o faltante' 
-    });
+  // Validar API Key (fail-closed)
+  if (!requireIntegrationApiKey(req, res)) {
+    return;
   }
 
   try {
@@ -75,7 +70,6 @@ export default async function handler(req, res) {
       clienteId, 
       planId, 
       tipoPlan,
-      sucursalId,
       limit: limitParam 
     } = req.query;
 
@@ -211,11 +205,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // Filtrar por sucursal
-    if (sucursalId && sucursalId !== 'Todas') {
-      ventasPlanes = ventasPlanes.filter(v => v.sucursalId === sucursalId);
-    }
-
     // Aplicar límite
     const ventasLimitadas = ventasPlanes.slice(0, limitValue);
 
@@ -241,7 +230,6 @@ export default async function handler(req, res) {
         clienteId: clienteId || null,
         planId: planId || null,
         tipoPlan: tipoPlan || null,
-        sucursalId: sucursalId || null,
         limit: limitValue
       }
     });

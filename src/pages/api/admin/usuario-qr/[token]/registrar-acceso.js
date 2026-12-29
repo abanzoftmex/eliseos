@@ -1,20 +1,18 @@
 import { collection, addDoc, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../../../../../lib/firebase';
+import { requirePermission } from '../../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole  = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  const actor = await requirePermission(req, res, 'accesos.register');
+  if (!actor) return;
 
   const { token } = req.query;
-  const { registradoPor = 'Administrador', sucursal = null, sucursalNombre = null } = req.body || {};
+  const { registradoPor } = req.body || {};
+  const finalRegistradoPor = registradoPor || actor.nombre || actor.email;
 
   if (!token) return res.status(400).json({ error: 'Token requerido' });
 
@@ -50,10 +48,9 @@ export default async function handler(req, res) {
       userType,
       userName,
       qrToken:           token,
-      registradoPor,
-      registradoPorRole: authRole,
-      sucursal:          sucursal     || null,
-      sucursalNombre:    sucursalNombre || null,
+      registradoPor:     finalRegistradoPor,
+      registradoPorUid:  actor.uid,
+      registradoPorRole: actor.rol,
       timestamp:         serverTimestamp(),
     });
 

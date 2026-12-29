@@ -7,7 +7,7 @@ import RolePermissionsModal from "@finanzas/components/admin/RolePermissionsModa
 import UserList from "@finanzas/components/admin/UserList";
 import { getAllUsers } from "@finanzas/lib/services/roleService";
 import { PlusIcon, AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline";
-import Toast from "@finanzas/components/ui/Toast";
+import { notify } from "@/utils/toast";
 
 const UsersPage = () => {
   const { user, userRole, checkPermission } = useAuth();
@@ -16,7 +16,6 @@ const UsersPage = () => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
-  const [toast, setToast] = useState(null);
 
   // Check if user can manage users
   const canManageUsers = checkPermission("canManageUsers");
@@ -33,16 +32,10 @@ const UsersPage = () => {
       if (result.success) {
         setUsers(result.users);
       } else {
-        setToast({
-          type: "error",
-          message: "Error cargando usuarios: " + result.error,
-        });
+        notify.error("Error cargando usuarios: " + result.error);
       }
     } catch (error) {
-      setToast({
-        type: "error",
-        message: "Error cargando usuarios",
-      });
+      notify.error("Error cargando usuarios");
     } finally {
       setLoading(false);
     }
@@ -62,10 +55,7 @@ const UsersPage = () => {
     loadUsers();
     setShowCreateModal(false);
     setEditingUser(null);
-    setToast({
-      type: "success",
-      message: editingUser ? "Usuario actualizado exitosamente" : "Usuario creado exitosamente",
-    });
+    notify.success(editingUser ? "Usuario actualizado exitosamente" : "Usuario creado exitosamente");
   };
 
 
@@ -74,10 +64,7 @@ const UsersPage = () => {
   // Función temporal para diagnosticar y solucionar problemas de permisos
   const fixPermissions = async () => {
     if (!user) {
-      setToast({
-        type: "error",
-        message: "No hay usuario autenticado",
-      });
+      notify.error("No hay usuario autenticado");
       return;
     }
 
@@ -107,27 +94,18 @@ const UsersPage = () => {
         // Recargar permisos del rol administrativo
         await reloadRolePermissions("administrativo");
 
-        setToast({
-          type: "success",
-          message: "Permisos de administrador otorgados correctamente. Recargando...",
-        });
+        notify.success("Permisos de administrador otorgados correctamente. Recargando...");
 
         // Recargar la página para aplicar los cambios
         setTimeout(() => {
           window.location.reload();
         }, 2000);
       } else {
-        setToast({
-          type: "error",
-          message: "Error al otorgar permisos: " + result.error,
-        });
+        notify.error("Error al otorgar permisos: " + result.error);
       }
     } catch (error) {
       console.error("Error en fixPermissions:", error);
-      setToast({
-        type: "error",
-        message: "Error al otorgar permisos: " + error.message,
-      });
+      notify.error("Error al otorgar permisos: " + error.message);
     }
   };
 
@@ -251,14 +229,6 @@ const UsersPage = () => {
           />
         )}
 
-        {/* Toast Notifications */}
-        {toast && (
-          <Toast
-            type={toast.type}
-            message={toast.message}
-            onClose={() => setToast(null)}
-          />
-        )}
       </AdminLayout>
     </ProtectedRoute>
   );

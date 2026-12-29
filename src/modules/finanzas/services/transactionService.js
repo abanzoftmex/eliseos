@@ -98,10 +98,6 @@ export const transactionService = {
         q = query(q, where("clienteId", "==", filters.clienteId));
       }
 
-      if (filters.sucursalId) {
-        q = query(q, where("sucursalId", "==", filters.sucursalId));
-      }
-
       if (filters.status) {
         q = query(q, where("status", "==", filters.status));
       }

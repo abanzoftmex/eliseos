@@ -31,6 +31,7 @@ import {
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage } from '@/lib/firebase';
 import useAuthStore from '@/store/authStore';
+import { showErrorToast } from '@/utils/toast';
 import {
   PASSPORT_MONTHS,
   PASSPORT_QUARTERS,
@@ -58,11 +59,11 @@ function ImageDropzone({ label, value, onChange, placeholder = "Arrastra tu foto
   const handleFile = async (file) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      alert('Por favor selecciona un archivo de imagen válido (JPG, PNG, WEBP).');
+      showErrorToast('Por favor selecciona un archivo de imagen válido (JPG, PNG, WEBP).');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      alert('La imagen no debe superar los 10MB.');
+      showErrorToast('La imagen no debe superar los 10MB.');
       return;
     }
 
@@ -76,7 +77,7 @@ function ImageDropzone({ label, value, onChange, placeholder = "Arrastra tu foto
       onChange(downloadURL);
     } catch (err) {
       console.error('Error al subir imagen a Storage:', err);
-      alert('Error al subir la imagen. Por favor intenta de nuevo.');
+      showErrorToast('Error al subir la imagen. Por favor intenta de nuevo.');
     } finally {
       setUploading(false);
     }
@@ -226,10 +227,10 @@ export default function AdminPasaporteClientePage() {
         setStampModal({ isOpen: false, data: null });
         await loadData();
       } else {
-        alert(json.error || 'Error al otorgar sello');
+        showErrorToast(json.error || 'Error al otorgar sello');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSubmitting(false);
     }
@@ -252,10 +253,10 @@ export default function AdminPasaporteClientePage() {
         setRevokeModal({ isOpen: false, stampDocId: null, label: '' });
         await loadData();
       } else {
-        alert(json.error || 'Error al revocar sello');
+        showErrorToast(json.error || 'Error al revocar sello');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSubmitting(false);
     }
@@ -279,10 +280,10 @@ export default function AdminPasaporteClientePage() {
         setBodyCompModal({ isOpen: false, periodo: 'enero', existing: null });
         await loadData();
       } else {
-        alert(json.error || 'Error al guardar medición');
+        showErrorToast(json.error || 'Error al guardar medición');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSubmitting(false);
     }
@@ -308,10 +309,10 @@ export default function AdminPasaporteClientePage() {
         setRewardDeliverModal({ isOpen: false, reward: null });
         await loadData();
       } else {
-        alert(json.error || 'Error al marcar entrega');
+        showErrorToast(json.error || 'Error al marcar entrega');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSubmitting(false);
     }
@@ -331,10 +332,10 @@ export default function AdminPasaporteClientePage() {
         setPhotosModal({ isOpen: false });
         await loadData();
       } else {
-        alert(json.error || 'Error al guardar fotos');
+        showErrorToast(json.error || 'Error al guardar fotos');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSubmitting(false);
     }

@@ -9,7 +9,6 @@ import { generalService } from "../../lib/services/generalService";
 import ConceptSelector from "./ConceptSelector";
 import SubconceptSelector from "./SubconceptSelector";
 import ProviderSelector from "./ProviderSelector";
-import SucursalSelector from "./SucursalSelector";
 import GeneralModal from "./GeneralModal";
 import ConceptModal from "./ConceptModal";
 import SubconceptModal from "./SubconceptModal";
@@ -27,7 +26,6 @@ const RecurringExpenseForm = ({ onSuccess, className = "" }) => {
   const conceptSelectorRef = useRef();
   const subconceptSelectorRef = useRef();
   const providerSelectorRef = useRef();
-  const sucursalSelectorRef = useRef();
 
   const [formData, setFormData] = useState({
     generalId: "",
@@ -36,7 +34,6 @@ const RecurringExpenseForm = ({ onSuccess, className = "" }) => {
     description: "",
     amount: "",
     providerId: "",
-    sucursalId: "",
     frequency: "monthly", // New field for frequency
     startDate: new Date().toISOString().split("T")[0], // When to start generating
     isActive: true
@@ -223,7 +220,6 @@ const RecurringExpenseForm = ({ onSuccess, className = "" }) => {
         description: formData.description,
         amount: parseFloat(formData.amount),
         providerId: formData.providerId,
-        sucursalId: formData.sucursalId,
         frequency: formData.frequency,
         startDate: new Date(formData.startDate),
         isActive: formData.isActive,
@@ -243,7 +239,6 @@ const RecurringExpenseForm = ({ onSuccess, className = "" }) => {
         description: "",
         amount: "",
         providerId: "",
-        sucursalId: "",
         frequency: "monthly",
         startDate: new Date().toISOString().split("T")[0],
         isActive: true
@@ -495,43 +490,25 @@ const RecurringExpenseForm = ({ onSuccess, className = "" }) => {
           </div>
         </div>
 
-        {/* Tercera fila: Proveedor / Sucursal */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Proveedor
-            </label>
-            <ProviderSelector
-              ref={providerSelectorRef}
-              value={formData.providerId}
-              onChange={handleProviderChange}
-              onCreateNew={() =>
-                toast.info(
-                  "Funcionalidad de crear proveedor será implementada próximamente"
-                )
-              }
-              disabled={loading}
-            />
-            {errors.providerId && (
-              <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="sucursalId" className="block text-sm font-medium text-gray-700 mb-2">
-              Sucursal (opcional)
-            </label>
-            <SucursalSelector
-              ref={sucursalSelectorRef}
-              value={formData.sucursalId}
-              onChange={(sucursalId) => setFormData(prev => ({ ...prev, sucursalId }))}
-              disabled={loading}
-              placeholder="Seleccionar sucursal..."
-            />
-            {errors.sucursalId && (
-              <p className="mt-1 text-sm text-red-600">{errors.sucursalId}</p>
-            )}
-          </div>
+        {/* Tercera fila: Proveedor */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
+            Proveedor
+          </label>
+          <ProviderSelector
+            ref={providerSelectorRef}
+            value={formData.providerId}
+            onChange={handleProviderChange}
+            onCreateNew={() =>
+              toast.info(
+                "Funcionalidad de crear proveedor será implementada próximamente"
+              )
+            }
+            disabled={loading}
+          />
+          {errors.providerId && (
+            <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
+          )}
         </div>
 
         {/* Descripción - Ancho completo */}

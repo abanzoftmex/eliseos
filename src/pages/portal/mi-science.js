@@ -20,6 +20,17 @@ import {
 } from 'lucide-react';
 import PortalLayout, { usePortal } from '@/components/portal/PortalLayout';
 import usePortalViewStore from '@/store/portalViewStore';
+import { showErrorToast, showSuccessToast } from '@/utils/toast';
+import {
+  getMexicoTodayStr,
+  getActivityDateStr,
+  getActivityTime,
+  formatActivityDate,
+  isClassSlotInPast,
+  isActivitySessionPast,
+  getActivityDisplayStatus,
+  isActivityUpcomingActive,
+} from '@/utils/activityScheduleUtils';
 
 // ─── DOMAIN / HELPERS ────────────────────────────────────────────────────────
 
@@ -224,7 +235,8 @@ function DayPanel({ date, clases, onClose, registeredSessions, onRegistered }) {
 
   function close() { setVisible(false); setTimeout(onClose, 220); }
 
-  async function handleRegister(classId) {
+  async function handleRegister(claseObj) {
+    const classId = claseObj.id;
     setRegistering(classId);
     try {
       const targetDate = toDateStr(date);
@@ -234,11 +246,12 @@ function DayPanel({ date, clases, onClose, registeredSessions, onRegistered }) {
         body: JSON.stringify({ classId, targetDate }),
       });
       const json = await res.json();
-      if (!res.ok) { alert(json.error || 'Error al registrarte'); return; }
+      if (!res.ok) { showErrorToast(json.error || 'Error al registrarte'); return; }
       // Optimistically update per-date count so the panel reflects the new count
       setPerDateCounts(prev => prev ? { ...prev, [classId]: (prev[classId] || 0) + 1 } : { [classId]: 1 });
-      if (onRegistered) onRegistered(classId, targetDate);
-    } catch { alert('Error de conexión'); }
+      showSuccessToast('Actividad reservada correctamente');
+      if (onRegistered) onRegistered(classId, targetDate, json.assignmentId, claseObj);
+    } catch { showErrorToast('Error de conexión'); }
     finally { setRegistering(null); }
   }
 
@@ -249,7 +262,7 @@ function DayPanel({ date, clases, onClose, registeredSessions, onRegistered }) {
         <div className="h-full flex flex-col">
           <div className="p-8 border-b border-science-50 flex items-center justify-between bg-science-900 text-white">
             <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.3em] text-primary mb-1">Actividades Disponibles</p>
+              <p className="text-[10px] font-black uppercase tracking-[0.3em] text-[#c2ef03] mb-1">Actividades Disponibles</p>
               <h3 className="text-xl font-black tracking-tight capitalize">{label}</h3>
             </div>
             <button onClick={close} className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center hover:bg-white/20 transition-all">
@@ -274,6 +287,7 @@ function DayPanel({ date, clases, onClose, registeredSessions, onRegistered }) {
                 const hora = c.modoProgramacion === 'especifica' 
                   ? c.fechasEspecificas?.find(f => f.fecha === dateKey)?.hora 
                   : (c.horaInicio || c.horaEspecifica);
+                const isPastSlot = dateKey < getMexicoTodayStr() || isClassSlotInPast(dateKey, hora);
                 
                 return (
                   <div key={c.id} className="p-6 rounded-2xl border border-science-100 bg-science-50/30 hover:border-primary/30 transition-all group">
@@ -295,13 +309,17 @@ function DayPanel({ date, clases, onClose, registeredSessions, onRegistered }) {
                       <div className="w-full py-3 bg-green-50 text-green-600 rounded-xl text-center text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 border border-green-100">
                         <CheckCircle2 size={14} /> Registrado para este día
                       </div>
+                    ) : isPastSlot ? (
+                      <div className="w-full py-3 bg-slate-100 text-slate-400 rounded-xl text-center text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 border border-slate-200 cursor-not-allowed">
+                        <Clock size={14} /> Fecha pasada
+                      </div>
                     ) : isFull ? (
                       <div className="w-full py-3 bg-red-50 text-red-500 rounded-xl text-center text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 border border-red-100">
                         <AlertCircle size={14} /> Clase llena
                       </div>
                     ) : (
                       <button 
-                        onClick={() => handleRegister(c.id)}
+                        onClick={() => handleRegister(c)}
                         disabled={registering === c.id}
                         className="w-full py-3 bg-science-900 text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-primary shadow-lg shadow-science-900/10 hover:shadow-primary/20 transition-all flex items-center justify-center gap-2"
                       >
@@ -432,23 +450,23 @@ function RichCalendarView({ clases, registeredSessions, onRegistered }) {
 
 function MiScienceContent() {
   const portalData = usePortal();
-  const [sucursales, setSucursales] = useState([]);
+  const [clases, setClases] = useState([]);
   const [loading, setLoading]       = useState(true);
   const [activeSection, setActiveSection] = useState('agenda'); // 'agenda' | 'mis-sesiones'
   const [error, setError]           = useState(null);
+  const [localActivities, setLocalActivities] = useState([]);
   const [registeredSessions, setRegisteredSessions] = useState([]);
   const [selectedDateFromCard, setSelectedDateFromCard] = useState(null);
 
-  const view         = usePortalViewStore(s => s.miScienceView);
-  const setView      = usePortalViewStore(s => s.setMiScienceView);
-  const activeTab    = usePortalViewStore(s => s.miScienceActiveTab);
-  const setActiveTab = usePortalViewStore(s => s.setMiScienceActiveTab);
+  const view    = usePortalViewStore(s => s.miScienceView);
+  const setView = usePortalViewStore(s => s.setMiScienceView);
 
   useEffect(() => {
-    if (portalData?.activities) {
+    if (Array.isArray(portalData?.activities)) {
+      setLocalActivities(portalData.activities);
       setRegisteredSessions(portalData.activities.filter(a => a.estado === 'activa'));
     }
-  }, [portalData]);
+  }, [portalData?.activities]);
 
   useEffect(() => {
     async function load() {
@@ -456,24 +474,36 @@ function MiScienceContent() {
         const res  = await fetch('/api/portal-usuarios/mi-science');
         const json = await res.json();
         if (!res.ok) { setError(json.error || 'Error al cargar'); return; }
-        setSucursales(json.sucursales || []);
+        setClases(json.clases || []);
       } catch { setError('Error de conexión'); }
       finally { setLoading(false); }
     }
     load();
   }, []);
 
-  const handleRegistered = (classId, dateKey) => {
-    setRegisteredSessions(prev => [...prev, { idClase: classId, fechaAsignacionString: dateKey, estado: 'activa' }]);
-    setSucursales(prev => prev.map(s => ({
-      ...s,
-      clases: s.clases.map(c => c.id === classId ? { ...c, participantesActuales: (c.participantesActuales || 0) + 1 } : c)
-    })));
+  const handleRegistered = (classId, dateKey, assignmentId, claseObj) => {
+    const optimisticActivity = {
+      id: assignmentId || `opt-${classId}-${dateKey}`,
+      idClase: classId,
+      nombre: claseObj?.nombre || 'Actividad',
+      estado: 'activa',
+      origenRegistro: 'portal',
+      fechaAsignacion: new Date().toISOString(),
+      fechaAsignacionString: dateKey,
+      fechaEvaluacion: dateKey,
+      classData: claseObj || null,
+    };
+    setRegisteredSessions(prev => [...prev, optimisticActivity]);
+    setLocalActivities(prev => {
+      const exists = prev.some(
+        (a) => a.idClase === classId && (a.fechaAsignacionString === dateKey || a.fechaEvaluacion === dateKey) && a.estado === 'activa'
+      );
+      return exists ? prev : [optimisticActivity, ...prev];
+    });
+    setClases(prev => prev.map(c => c.id === classId ? { ...c, participantesActuales: (c.participantesActuales || 0) + 1 } : c));
+    // Refrescar el contexto global en segundo plano para mantener sincronía exacta con Firestore
+    portalData?.refreshPortal?.();
   };
-
-  const safeTab = sucursales.length > 0 ? Math.min(activeTab, sucursales.length - 1) : 0;
-  const currentSucursal = sucursales[safeTab] ?? null;
-  const isGeneralTab = currentSucursal?.id === 'general';
 
   return (
     <div className="max-w-6xl mx-auto space-y-10 pb-10">
@@ -507,7 +537,7 @@ function MiScienceContent() {
             ))}
           </div>
 
-          {activeSection === 'agenda' && !loading && !error && sucursales.length > 0 && !isGeneralTab && (
+          {activeSection === 'agenda' && !loading && !error && clases.length > 0 && (
             <div className="flex bg-white p-1 rounded-2xl border border-science-100 shadow-sm h-fit">
               {[
                 { id: 'calendar', icon: CalendarIcon, label: 'Calendario' },
@@ -528,7 +558,7 @@ function MiScienceContent() {
 
       {/* MIS SESIONES SECTION */}
       {activeSection === 'mis-sesiones' && (
-        <MisSesionesSection activities={portalData?.activities || []} />
+        <MisSesionesSection activities={localActivities} />
       )}
 
       {/* AGENDA SECTION */}
@@ -545,43 +575,25 @@ function MiScienceContent() {
           </div>
         ) : (
           <div className="space-y-8">
-            {/* Branch Tabs */}
-            {sucursales.length > 1 && (
-               <div className="flex gap-2 overflow-x-auto pb-4 custom-scrollbar">
-               {sucursales.map((s, i) => (
-                 <button
-                   key={s.id}
-                   onClick={() => setActiveTab(i)}
-                   className={`shrink-0 flex items-center gap-3 px-5 py-3 rounded-2xl border transition-all text-xs font-black uppercase tracking-widest ${safeTab === i ? 'bg-science-900 border-science-900 text-white shadow-xl' : 'bg-white border-science-100 text-science-400 hover:border-primary/30'}`}
-                 >
-                   <MapPin size={14} className={safeTab === i ? 'text-primary' : 'text-science-300'} />
-                   {s.name}
-                 </button>
-               ))}
-             </div>
-            )}
-
-            {currentSucursal && (
-              <div className="space-y-6">
-                {view === 'cards' || isGeneralTab ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {currentSucursal.clases
-                      .map(c => ({ c, next: nextOccurrence(c) }))
-                      .filter(({ next }) => next !== null)
-                      .sort((a, b) => a.next - b.next)
-                      .map(({ c, next }) => (
-                        <ClaseCard key={c.id} clase={c} onClick={(d) => setSelectedDateFromCard(d)} />
-                      ))}
-                  </div>
-                ) : (
-                  <RichCalendarView 
-                    clases={currentSucursal.clases} 
-                    registeredSessions={registeredSessions} 
-                    onRegistered={handleRegistered} 
-                  />
-                )}
-              </div>
-            )}
+            <div className="space-y-6">
+              {view === 'cards' ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {clases
+                    .map(c => ({ c, next: nextOccurrence(c) }))
+                    .filter(({ next }) => next !== null)
+                    .sort((a, b) => a.next - b.next)
+                    .map(({ c }) => (
+                      <ClaseCard key={c.id} clase={c} onClick={(d) => setSelectedDateFromCard(d)} />
+                    ))}
+                </div>
+              ) : (
+                <RichCalendarView 
+                  clases={clases} 
+                  registeredSessions={registeredSessions} 
+                  onRegistered={handleRegistered} 
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -591,7 +603,7 @@ function MiScienceContent() {
       {selectedDateFromCard && (
         <DayPanel 
           date={selectedDateFromCard} 
-          clases={currentSucursal?.clases || []} 
+          clases={clases} 
           onClose={() => setSelectedDateFromCard(null)} 
           registeredSessions={registeredSessions} 
           onRegistered={handleRegistered} 
@@ -635,50 +647,71 @@ function isSessionPast(activity) {
 
 function SessionRow({ activity, isPast }) {
   const cd = activity.classData;
-  const fecha = activity.fechaAsignacionString || activity.fechaEvaluacion;
-  const hora = getSessionTime(activity);
+  const fecha = getActivityDateStr(activity);
+  const hora = getActivityTime(activity);
+  const statusInfo = getActivityDisplayStatus(activity);
   const dateLabel = fecha
-    ? new Date(`${fecha}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+    ? formatActivityDate(fecha, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
     : 'Fecha no definida';
 
+  const badgeStyle =
+    statusInfo.tone === 'success'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : statusInfo.tone === 'danger'
+      ? 'bg-red-50 text-red-600 border-red-200'
+      : statusInfo.tone === 'primary'
+      ? 'bg-primary/5 text-primary border-primary/20'
+      : 'bg-science-50 text-science-500 border-science-200';
+
+  const iconStyle =
+    statusInfo.tone === 'success'
+      ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+      : statusInfo.tone === 'danger'
+      ? 'bg-red-50 text-red-500 border-red-100'
+      : isPast
+      ? 'bg-science-50 text-science-400 border-science-100'
+      : 'bg-primary/5 text-primary border-primary/20';
+
   return (
-    <div className={`flex items-center gap-5 p-5 rounded-2xl border transition-all ${isPast ? 'bg-white border-science-100 opacity-70' : 'bg-white border-science-100 hover:border-primary/30'}`}>
-      <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border ${isPast ? 'bg-science-50 text-science-300 border-science-100' : 'bg-primary/5 text-primary border-primary/20'}`}>
+    <div className={`flex items-center gap-5 p-5 rounded-2xl border transition-all ${isPast ? 'bg-white border-science-100 opacity-85' : 'bg-white border-science-100 hover:border-primary/30'}`}>
+      <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border ${iconStyle}`}>
         {isPast ? <History size={20} /> : <CalendarCheck size={20} />}
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-black text-science-900 truncate">{cd?.nombre || activity.nombre || 'Actividad'}</p>
         <p className="text-[10px] font-black text-science-400 uppercase tracking-widest mt-0.5">
-          {dateLabel}{hora ? ` · ${hora}` : ''}{cd?.instructor ? ` · ${cd.instructor}` : ''}
+          {dateLabel}{hora ? ` · ${hora}` : ''}{cd?.instructor ? ` · ${cd.instructor}` : ''}{cd?.ubicacion ? ` · ${cd.ubicacion}` : ''}
         </p>
       </div>
-      {isPast ? (
-        <span className="px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest bg-science-50 text-science-400 border border-science-100 shrink-0">
-          Completada
-        </span>
-      ) : (
-        <span className="px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest bg-primary/5 text-primary border border-primary/20 shrink-0">
-          Próxima
-        </span>
-      )}
+      <span className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border shrink-0 ${badgeStyle}`}>
+        {statusInfo.label}
+      </span>
     </div>
   );
 }
 
 function MisSesionesSection({ activities }) {
-  const sessions = activities.filter(a => a.estado === 'activa' && (a.fechaAsignacionString || a.fechaEvaluacion));
-  const recurring = activities.filter(a => a.estado === 'activa' && !a.fechaAsignacionString && !a.fechaEvaluacion);
+  const datedSessions = activities.filter((a) => Boolean(getActivityDateStr(a)));
+  const recurring = activities.filter((a) => a.estado === 'activa' && !getActivityDateStr(a));
 
-  const upcoming = sessions.filter(a => !isSessionPast(a)).sort((a, b) => {
-    const fa = a.fechaAsignacionString || a.fechaEvaluacion || '';
-    const fb = b.fechaAsignacionString || b.fechaEvaluacion || '';
-    return fa.localeCompare(fb);
-  });
-  const past = sessions.filter(a => isSessionPast(a)).sort((a, b) => {
-    const fa = a.fechaAsignacionString || a.fechaEvaluacion || '';
-    const fb = b.fechaAsignacionString || b.fechaEvaluacion || '';
-    return fb.localeCompare(fa); // most recent first
-  });
+  const upcoming = datedSessions
+    .filter((a) => isActivityUpcomingActive(a))
+    .sort((a, b) => {
+      const fa = getActivityDateStr(a) || '';
+      const fb = getActivityDateStr(b) || '';
+      if (fa !== fb) return fa.localeCompare(fb);
+      return (getActivityTime(a) || '').localeCompare(getActivityTime(b) || '');
+    });
+
+  // Historial incluye sesiones asistidas/completadas, canceladas, no asistidas o activas pasadas
+  const past = datedSessions
+    .filter((a) => !isActivityUpcomingActive(a))
+    .sort((a, b) => {
+      const fa = getActivityDateStr(a) || '';
+      const fb = getActivityDateStr(b) || '';
+      if (fa !== fb) return fb.localeCompare(fa);
+      return (getActivityTime(b) || '').localeCompare(getActivityTime(a) || '');
+    });
 
   return (
     <div className="space-y-8 animate-fade-in">

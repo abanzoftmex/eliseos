@@ -10,8 +10,6 @@ import { useToast } from "@finanzas/components/ui/Toast";
 import { transactionService } from "@finanzas/lib/services/transactionService";
 import { conceptService } from "@finanzas/lib/services/conceptService";
 import { clienteService } from "@finanzas/lib/services/clienteService";
-import { sucursalService } from "@finanzas/lib/services/sucursalService";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
 import { 
   PlusIcon,
   ArrowTrendingUpIcon,
@@ -29,28 +27,16 @@ const Ingresos = () => {
   const [transactions, setTransactions] = useState([]);
   const [concepts, setConcepts] = useState([]);
   const [clientes, setClientes] = useState([]);
-  const [sucursales, setSucursales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [currentDate, setCurrentDate] = useState(new Date());
   const [currentMonthName, setCurrentMonthName] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState({
-    clienteId: "",
-    sucursalId: ""
+    clienteId: ""
   });
   const [initialized, setInitialized] = useState(false);
   const toast = useToast();
-  const { selectedSucursal, getSelectedSucursalData } = useSucursalStore();
-
-  // Sincronizar sucursal seleccionada del store con los filtros locales
-  useEffect(() => {
-    if (selectedSucursal !== GLOBAL_SUCURSAL_ID) {
-      setFilters(prev => ({ ...prev, sucursalId: selectedSucursal }));
-    } else {
-      setFilters(prev => ({ ...prev, sucursalId: "" }));
-    }
-  }, [selectedSucursal]);
 
   // Check permissions based on user role
   const canManageTransactions = checkPermission("canManageTransactions");
@@ -59,11 +45,10 @@ const Ingresos = () => {
   // Initialize filters from URL
   useEffect(() => {
     if (router.isReady && !initialized) {
-      const { search, clienteId, sucursalId } = router.query;
+      const { search, clienteId } = router.query;
       if (search) setSearchTerm(search);
       setFilters({
-        clienteId: clienteId || "",
-        sucursalId: sucursalId || ""
+        clienteId: clienteId || ""
       });
       setInitialized(true);
     }
@@ -74,7 +59,6 @@ const Ingresos = () => {
     const query = {};
     if (newSearch) query.search = newSearch;
     if (newFilters.clienteId) query.clienteId = newFilters.clienteId;
-    if (newFilters.sucursalId) query.sucursalId = newFilters.sucursalId;
     
     router.replace(
       { pathname: router.pathname, query },
@@ -83,16 +67,12 @@ const Ingresos = () => {
     );
   }, [router]);
 
-  // Load clientes and sucursales for filters
+  // Load clientes for filters
   useEffect(() => {
     const loadFilterData = async () => {
       try {
-        const [clientesResult, sucursalesData] = await Promise.all([
-          clienteService.getAll(),
-          sucursalService.getAll()
-        ]);
+        const clientesResult = await clienteService.getAll();
         setClientes(clientesResult.clientes || []);
-        setSucursales(sucursalesData || []);
       } catch (error) {
         console.error("Error loading filter data:", error);
       }
@@ -113,8 +93,7 @@ const Ingresos = () => {
         limit: 100,
         startDate: startOfMonth,
         endDate: endOfMonth,
-        ...(filters.clienteId && { clienteId: filters.clienteId }),
-        ...(filters.sucursalId && { sucursalId: filters.sucursalId })
+        ...(filters.clienteId && { clienteId: filters.clienteId })
       };
 
       const [transactionsData, conceptsData] = await Promise.all(
@@ -188,17 +167,8 @@ const Ingresos = () => {
     return cliente ? cliente.nombre : null;
   };
 
-  const getSucursalName = (sucursalId) => {
-    const sucursal = sucursales.find((s) => s.id === sucursalId);
-    return sucursal ? sucursal.name : null;
-  };
-
   const handleFilterChange = (filterName, value) => {
     const newFilters = { ...filters, [filterName]: value };
-    // If sucursal changes, reset cliente filter
-    if (filterName === 'sucursalId') {
-      newFilters.clienteId = '';
-    }
     setFilters(newFilters);
     updateURL(searchTerm, newFilters);
   };
@@ -209,12 +179,12 @@ const Ingresos = () => {
   };
 
   const clearFilters = () => {
-    setFilters({ clienteId: "", sucursalId: "" });
+    setFilters({ clienteId: "" });
     setSearchTerm("");
-    updateURL("", { clienteId: "", sucursalId: "" });
+    updateURL("", { clienteId: "" });
   };
 
-  const hasActiveFilters = filters.clienteId || filters.sucursalId || searchTerm;
+  const hasActiveFilters = filters.clienteId || searchTerm;
 
 
 
@@ -270,13 +240,11 @@ const Ingresos = () => {
       const amountStr = (transaction.amount ?? "").toString();
       const statusStr = (transaction.status ?? "").toString().toLowerCase();
       const clienteName = (getClienteName(transaction.clienteId) || "").toLowerCase();
-      const sucursalName = (getSucursalName(transaction.sucursalId) || "").toLowerCase();
       return (
         conceptName.includes(query) ||
         amountStr.includes(query) ||
         statusStr.includes(query) ||
-        clienteName.includes(query) ||
-        sucursalName.includes(query)
+        clienteName.includes(query)
       );
     }
     return true;
@@ -305,11 +273,6 @@ const Ingresos = () => {
                     <h1 className="text-2xl font-bold text-gray-900">
                       Ingresos - {currentMonthName}
                     </h1>
-                    {selectedSucursal !== GLOBAL_SUCURSAL_ID && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-600 text-white shadow-sm">
-                        🏢 {getSelectedSucursalData().name}
-                      </span>
-                    )}
                     <AdvancedDateSelector
                       currentDate={currentDate}
                       onDateChange={handleDateChange}
@@ -318,9 +281,7 @@ const Ingresos = () => {
                     />
                   </div>
                   <p className="text-gray-600 mt-1">
-                    {selectedSucursal !== GLOBAL_SUCURSAL_ID
-                      ? `Ingresos de la sede ${getSelectedSucursalData().name}`
-                      : "Registra y consulta los ingresos de la organización (global)"}
+                    Registra y consulta los ingresos de la organización
                   </p>
                 </div>
               </div>
@@ -363,25 +324,7 @@ const Ingresos = () => {
               
               {showFilters && (
                 <div className="px-4 py-4 border-t border-gray-200 bg-gray-50">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Sucursal
-                      </label>
-                      <select
-                        value={filters.sucursalId}
-                        onChange={(e) => handleFilterChange('sucursalId', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm"
-                      >
-                        <option value="">Todas las sucursales</option>
-                        {sucursales.map((sucursal) => (
-                          <option key={sucursal.id} value={sucursal.id}>
-                            {sucursal.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
                         Cliente
@@ -392,9 +335,7 @@ const Ingresos = () => {
                         className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-green-500 text-sm"
                       >
                         <option value="">Todos los clientes</option>
-                        {clientes
-                          .filter(c => !filters.sucursalId || (c.sucursales && c.sucursales.includes(filters.sucursalId)))
-                          .map((cliente) => (
+                        {clientes.map((cliente) => (
                             <option key={cliente.id} value={cliente.id}>
                               {cliente.nombre}
                             </option>
@@ -565,7 +506,7 @@ const Ingresos = () => {
                             Concepto
                           </th>
                           <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                            Cliente / Sucursal
+                            Cliente
                           </th>
                           <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                             Monto
@@ -598,17 +539,11 @@ const Ingresos = () => {
                               </td>
                               <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">
                                 <div className="flex flex-col">
-                                  {transaction.clienteId && (
+                                  {transaction.clienteId ? (
                                     <span className="text-gray-900 font-medium">
                                       {getClienteName(transaction.clienteId) || '-'}
                                     </span>
-                                  )}
-                                  {transaction.sucursalId && (
-                                    <span className="text-xs text-green-600">
-                                      {getSucursalName(transaction.sucursalId)}
-                                    </span>
-                                  )}
-                                  {!transaction.clienteId && !transaction.sucursalId && (
+                                  ) : (
                                     <span className="text-gray-400">-</span>
                                   )}
                                 </div>
@@ -670,18 +605,11 @@ const Ingresos = () => {
                             <p className="text-sm font-medium text-foreground">
                               {getConceptName(transaction.conceptId)}
                             </p>
-                            {(transaction.clienteId || transaction.sucursalId) && (
+                            {transaction.clienteId && (
                               <div className="mt-1">
-                                {transaction.clienteId && (
-                                  <span className="text-xs text-gray-700 font-medium">
-                                    {getClienteName(transaction.clienteId)}
-                                  </span>
-                                )}
-                                {transaction.sucursalId && (
-                                  <span className="text-xs text-green-600 ml-2">
-                                    ({getSucursalName(transaction.sucursalId)})
-                                  </span>
-                                )}
+                                <span className="text-xs text-gray-700 font-medium">
+                                  {getClienteName(transaction.clienteId)}
+                                </span>
                               </div>
                             )}
                           </div>

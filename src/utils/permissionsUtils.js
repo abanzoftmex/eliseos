@@ -1,153 +1,63 @@
-// Configuración de permisos por rol
-export const ROLE_PERMISSIONS = {
-  admin: ['dashboard', 'directorio', 'clientes', 'paquetes', 'productos', 'clases', 'asignar-paquetes', 'configuracion', 'finanzas', 'calendario', 'sucursales'],
-  medico: ['dashboard', 'directorio', 'clientes', 'productos', 'clases', 'asignar-paquetes', 'calendario'],
-  asistente: ['dashboard', 'clientes', 'productos', 'clases', 'calendario'],
-  invitado: ['dashboard'],
-};
+/**
+ * Capa de compatibilidad unificada sobre el catálogo y resolutor v2 (`lib/permissions/*`).
+ */
 
-// Mapeo de rutas a permisos requeridos
-export const ROUTE_PERMISSIONS = {
-  '/dashboard': 'dashboard',
-  '/directorio': 'directorio',
-  '/clientes': 'clientes',
-  '/paquetes': 'paquetes',
-  '/paquetes/nuevo': 'paquetes',
-  '/paquetes/editar': 'paquetes',
-  '/paquetes/[id]': 'paquetes', // Detalle de paquete con usuarios asignados
-  '/productos': 'productos',
-  '/productos/nuevo': 'productos',
-  '/productos/editar': 'productos',
-  '/productos/[id]': 'productos', // Detalle de producto
-  '/clases': 'clases',
-  '/clases/nueva': 'clases',
-  '/clases/editar': 'clases',
-  '/clases/[id]': 'clases', // Detalle de clase con participantes
-  '/configuracion': 'configuracion',
-  '/finanzas': 'finanzas',
-  '/usuarios': 'clientes', // Las rutas de usuarios requieren permiso de clientes
-  '/clientes/[id]/paquetes': 'asignar-paquetes', // Asignar paquetes a usuarios específicos
-  '/clientes/[id]/productos': 'productos', // Asignar productos a usuarios específicos
-};
+import {
+  ALL_PERMISSION_IDS,
+  PERMISSION_MODULES,
+  PERMISSIONS_BY_ID,
+} from '../../lib/permissions/catalog';
+import {
+  resolveLegacyRolePermissions,
+  hasEffectivePermission,
+  hasAnyEffectivePermission,
+  getRequiredPermissionsForRoute,
+} from '../../lib/permissions/resolver';
 
-// Opciones del menú lateral con sus permisos requeridos
-export const MENU_OPTIONS = [
-  {
-    id: 'dashboard',
-    label: 'Dashboard',
-    path: '/dashboard',
-    icon: 'LayoutDashboard',
-    permission: 'dashboard',
-  },
-  {
-    id: 'directorio',
-    label: 'Directorio',
-    path: '/directorio',
-    icon: 'BookOpen',
-    permission: 'directorio',
-  },
-  {
-    id: 'clientes',
-    label: 'Clientes',
-    path: '/clientes',
-    icon: 'Users',
-    permission: 'clientes',
-  },
-  {
-    id: 'paquetes',
-    label: 'Paquetes',
-    path: '/paquetes',
-    icon: 'Package',
-    permission: 'paquetes',
-  },
-  {
-    id: 'productos',
-    label: 'Productos Únicos',
-    path: '/productos',
-    icon: 'ShoppingBag',
-    permission: 'productos',
-  },
-  {
-    id: 'configuracion',
-    label: 'Configuración',
-    path: '/configuracion',
-    icon: 'Settings',
-    permission: 'configuracion',
-  },
+export const VALID_ROLES = [
+  'admin',
+  'coach',
+  'staff',
+  'medico',
+  'personal',
+  'asistente',
+  'invitado',
 ];
 
-/**
- * Obtiene los permisos de un rol específico
- * @param {string} role - El rol del usuario
- * @returns {string[]} Array de permisos
- */
+// Mantener export de compatibilidad
+export const ROLE_PERMISSIONS = VALID_ROLES.reduce((acc, role) => {
+  acc[role] = Object.keys(resolveLegacyRolePermissions(role));
+  return acc;
+}, {});
+
+export { PERMISSION_MODULES, PERMISSIONS_BY_ID, ALL_PERMISSION_IDS };
+
 export const getPermissionsByRole = (role) => {
-  return ROLE_PERMISSIONS[role] || [];
+  return Object.keys(resolveLegacyRolePermissions(role));
 };
 
 /**
- * Verifica si un rol tiene acceso a una ruta específica
- * @param {string} role - El rol del usuario
- * @param {string} route - La ruta a verificar
- * @returns {boolean} true si tiene acceso, false si no
+ * Verifica si un usuario (o rol legacy) tiene acceso a una ruta específica.
+ * Fail-closed: si la ruta interna no está mapeada, deniega.
  */
-export const hasAccessToRoute = (role, route) => {
-  const permissions = getPermissionsByRole(role);
-  
-  // Buscar el permiso requerido para la ruta
-  let requiredPermission = null;
-  
-  // Buscar coincidencia exacta primero
-  if (ROUTE_PERMISSIONS[route]) {
-    requiredPermission = ROUTE_PERMISSIONS[route];
-  } else {
-    // Buscar coincidencia con patrones dinámicos (para rutas como /paquetes/123)
-    for (const [routePattern, permission] of Object.entries(ROUTE_PERMISSIONS)) {
-      // Convertir patrón [id] a regex
-      const regexPattern = routePattern.replace(/\[id\]/g, '[^/]+');
-      const regex = new RegExp(`^${regexPattern}$`);
-      
-      if (regex.test(route)) {
-        requiredPermission = permission;
-        break;
-      }
-    }
-    
-    // Si no se encontró con patrones, buscar coincidencia parcial
-    if (!requiredPermission) {
-      for (const [routePattern, permission] of Object.entries(ROUTE_PERMISSIONS)) {
-        if (route.startsWith(routePattern.replace(/\/\[id\].*$/, ''))) {
-          requiredPermission = permission;
-          break;
-        }
-      }
-    }
-  }
-  
-  // Si no se encontró un permiso requerido, permitir acceso por defecto
-  if (!requiredPermission) {
-    return true;
-  }
-  
-  return permissions.includes(requiredPermission);
+export const hasAccessToRoute = (roleOrAuthState, route) => {
+  const required = getRequiredPermissionsForRoute(route);
+  // Ruta pública
+  if (required === null) return true;
+
+  const isAuthObj = roleOrAuthState && typeof roleOrAuthState === 'object';
+  const isMaster = isAuthObj ? roleOrAuthState.isMaster === true : false;
+  const permissionsMap = isAuthObj
+    ? roleOrAuthState.permissions || {}
+    : resolveLegacyRolePermissions(roleOrAuthState);
+
+  if (isMaster) return true;
+  if (required.length === 0) return true; // Ruta base autenticada (/perfil)
+  if (required.includes('__deny__')) return false;
+
+  return hasAnyEffectivePermission(permissionsMap, required, isMaster);
 };
 
-/**
- * Filtra las opciones del menú según los permisos del rol
- * @param {string} role - El rol del usuario
- * @returns {object[]} Array de opciones de menú filtradas
- */
-export const getMenuOptionsByRole = (role) => {
-  const permissions = getPermissionsByRole(role);
-  return MENU_OPTIONS.filter(option => permissions.includes(option.permission));
-};
-
-/**
- * Verifica si un usuario tiene un rol específico
- * @param {string} userRole - El rol del usuario
- * @param {string|string[]} allowedRoles - Rol o roles permitidos
- * @returns {boolean} true si el usuario tiene uno de los roles permitidos
- */
 export const hasRole = (userRole, allowedRoles) => {
   if (Array.isArray(allowedRoles)) {
     return allowedRoles.includes(userRole);
@@ -155,94 +65,87 @@ export const hasRole = (userRole, allowedRoles) => {
   return userRole === allowedRoles;
 };
 
-/**
- * Verifica si un usuario es administrador
- * @param {string} role - El rol del usuario
- * @returns {boolean} true si es admin
- */
 export const isAdmin = (role) => {
   return role === 'admin';
 };
 
-/**
- * Verifica si un usuario es médico o admin
- * @param {string} role - El rol del usuario
- * @returns {boolean} true si es médico o admin
- */
 export const isMedicoOrAdmin = (role) => {
   return ['admin', 'medico'].includes(role);
 };
 
-/**
- * Obtiene la ruta de redirección por defecto según el rol
- * @param {string} role - El rol del usuario
- * @returns {string} Ruta de redirección
- */
-export const getDefaultRouteByRole = (role) => {
-  // Todos los roles tienen acceso al dashboard
+export const getDefaultRouteByRole = () => {
   return '/dashboard';
 };
 
-/**
- * Obtiene información descriptiva de un rol
- * @param {string} role - El rol a describir
- * @returns {object} Objeto con label, color y descripción
- */
 export const getRoleInfo = (role) => {
   const roleInfo = {
     admin: {
-      label: 'Administrador',
+      label: 'Administrador operativo',
       color: 'emerald',
-      description: 'Acceso total al sistema',
+      description: 'Gestión operativa del sistema',
       icon: '👑',
     },
+    coach: {
+      label: 'Coach',
+      color: 'teal',
+      description: 'Clases, asistencias y seguimiento deportivo',
+      icon: '🏋️',
+    },
+    staff: {
+      label: 'Staff',
+      color: 'teal',
+      description: 'Operación diaria del gimnasio',
+      icon: '👤',
+    },
     medico: {
-      label: 'Médico',
+      label: 'Personal clínico',
       color: 'blue',
-      description: 'Acceso a pacientes, consultas y asignación de paquetes',
-      icon: '👨‍⚕️',
+      description: 'Acceso a notas clínicas y evaluaciones',
+      icon: '🩺',
+    },
+    personal: {
+      label: 'Personal Interno',
+      color: 'cyan',
+      description: 'Atención a miembros y operación diaria',
+      icon: '👤',
     },
     asistente: {
       label: 'Asistente',
       color: 'amber',
-      description: 'Acceso limitado a clientes',
+      description: 'Acceso operativo asignado',
       icon: '👤',
     },
     invitado: {
-      label: 'Invitado',
+      label: 'Solo lectura',
       color: 'gray',
-      description: 'Solo visualización del dashboard',
+      description: 'Visualización básica',
       icon: '👁️',
     },
   };
-  
+
   return roleInfo[role] || roleInfo.invitado;
 };
 
-/**
- * Valida si un rol es válido
- * @param {string} role - El rol a validar
- * @returns {boolean} true si es válido
- */
 export const isValidRole = (role) => {
-  return Object.keys(ROLE_PERMISSIONS).includes(role);
+  return VALID_ROLES.includes(role);
 };
 
-/**
- * Obtiene todos los roles disponibles
- * @returns {string[]} Array con todos los roles
- */
 export const getAllRoles = () => {
-  return Object.keys(ROLE_PERMISSIONS);
+  return [...VALID_ROLES];
 };
 
 /**
- * Verifica si un rol tiene un permiso específico
- * @param {string} role - El rol del usuario
- * @param {string} permission - El permiso a verificar
- * @returns {boolean} true si tiene el permiso
+ * Evalúa permiso tanto si recibe (role, perm) como ({ permissions, isMaster }, perm).
  */
-export const hasPermission = (role, permission) => {
-  const permissions = getPermissionsByRole(role);
-  return permissions.includes(permission);
+export const hasPermission = (roleOrAuthState, permission) => {
+  if (!permission) return false;
+  if (roleOrAuthState && typeof roleOrAuthState === 'object') {
+    return hasEffectivePermission(
+      roleOrAuthState.permissions || {},
+      permission,
+      roleOrAuthState.isMaster === true
+    );
+  }
+  const map = resolveLegacyRolePermissions(roleOrAuthState);
+  return hasEffectivePermission(map, permission, false);
 };

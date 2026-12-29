@@ -2,7 +2,7 @@ import "@/styles/globals.css";
 import Layout from '../components/layout/Layout';
 import AuthProvider from '../components/AuthProvider';
 import { useRouter } from 'next/router';
-import { Toaster } from 'react-hot-toast';
+import GlobalFeedbackProvider from '@/components/ui/GlobalFeedbackProvider';
 import ModuleErrorBoundary from '@/core/errors/ModuleErrorBoundary';
 
 export default function App({ Component, pageProps }) {
@@ -29,7 +29,7 @@ export default function App({ Component, pageProps }) {
 
   return (
     <AuthProvider pageProps={pageProps}>
-      <Toaster position="top-right" reverseOrder={false} />
+      <GlobalFeedbackProvider />
       <ModuleErrorBoundary moduleName={domainName} key={domainName}>
         {shouldRenderWithoutMainLayout ? (
           <Component {...pageProps} />

@@ -1,6 +1,7 @@
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../../../../lib/firebase';
 import { getUserType } from '../../../../../lib/firebase/packagesService';
+import { requireAnyPermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   const { id } = req.query;
@@ -8,6 +9,9 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
+
+  const actor = await requireAnyPermission(req, res, ['clientes.view', 'productos.assign']);
+  if (!actor) return;
 
   try {
     // Determinar el tipo de usuario

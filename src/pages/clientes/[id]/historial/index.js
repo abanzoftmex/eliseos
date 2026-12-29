@@ -4,6 +4,8 @@ import { collection, query, where, getDocs, orderBy, getDoc, doc } from 'firebas
 import { db } from '../../../../../lib/firebase';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { visualizarPDF } from '@/utils/pdfGenerator';
+import { showSuccessToast, showErrorToast } from '@/utils/toast';
+import { confirmDialog } from '@/utils/dialogs';
 import {
   faCalendar,
   faFileText,
@@ -213,7 +215,7 @@ function HistorialConsultasPage() {
       
     } catch (error) {
       console.error('Error compartiendo ficha:', error);
-      alert('Error al generar el link de compartir');
+      showErrorToast('Error al generar el link de compartir');
     } finally {
       setSharingId(null);
     }
@@ -221,7 +223,13 @@ function HistorialConsultasPage() {
 
   // Función para eliminar link compartido
   const handleDeleteLink = async (consultaId) => {
-    if (!confirm('¿Estás seguro de que deseas eliminar el link compartido? Las personas con el link ya no podrán acceder a la ficha.')) {
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar link compartido?',
+      description: 'Las personas con el link ya no podrán acceder a la ficha.',
+      confirmText: 'Eliminar link',
+      variant: 'destructive',
+    });
+    if (!confirmed) {
       return;
     }
     
@@ -248,11 +256,11 @@ function HistorialConsultasPage() {
         return newLinks;
       });
       
-      alert('Link eliminado correctamente');
+      showSuccessToast('Link eliminado correctamente');
       
     } catch (error) {
       console.error('Error eliminando link:', error);
-      alert(error.message || 'Error al eliminar el link');
+      showErrorToast(error.message || 'Error al eliminar el link');
     } finally {
       setDeletingLinkId(null);
     }
@@ -264,14 +272,14 @@ function HistorialConsultasPage() {
       // Buscar la consulta en el array de consultas cargadas
       const consultaData = consultas.find(c => c.id === consultaIdParam);
       if (!consultaData) {
-        alert('No se encontró la consulta');
+        showErrorToast('No se encontró la consulta');
         return;
       }
       
       await visualizarPDF(consultaData, cliente, tipoConsulta);
     } catch (error) {
       console.error('Error generando PDF:', error);
-      alert('Error al generar el PDF');
+      showErrorToast('Error al generar el PDF');
     }
   };
 

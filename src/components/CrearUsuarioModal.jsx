@@ -14,7 +14,7 @@ export default function CrearUsuarioModal({ isOpen, onClose, onUserCreated }) {
   const [success, setSuccess] = useState(false);
 
   const roles = [
-    { value: 'admin', label: 'Rol', displayLabel: 'Administrador', color: 'bg-[#1c4040]', textColor: 'text-white', description: 'Acceso total al sistema' },
+    { value: 'admin', label: 'Rol', displayLabel: 'Administrador operativo', color: 'bg-[#1c4040]', textColor: 'text-white', description: 'Acceso operativo completo (no otorga privilegios MASTER)' },
     { value: 'coach', label: 'Rol', displayLabel: 'Coaches/Staff', color: 'bg-[#265555]', textColor: 'text-white', description: 'Acceso a miembros, actividades y sesiones' },
     { value: 'personal', label: 'Rol', displayLabel: 'Personal Interno', color: 'bg-[#e8f2f2]', textColor: 'text-[#1c4040]', description: 'Acceso operativo y miembros' },
     { value: 'invitado', label: 'Rol', displayLabel: 'Invitado', color: 'bg-gray-100', textColor: 'text-gray-700', description: 'Solo visualización del dashboard' }
@@ -156,7 +156,7 @@ export default function CrearUsuarioModal({ isOpen, onClose, onUserCreated }) {
           {/* Campo: Contraseña */}
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Contraseña Temporal
+              Contraseña personalizada
             </label>
             <div className="relative">
               <FontAwesomeIcon icon={faLock} className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
@@ -166,12 +166,12 @@ export default function CrearUsuarioModal({ isOpen, onClose, onUserCreated }) {
                 value={formData.password}
                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                 className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#1c4040] focus:border-[#1c4040] transition-colors"
-                placeholder="Mínimo 6 caracteres"
-                minLength={6}
+                placeholder="Mínimo 8 caracteres (mayús., minús. y número)"
+                minLength={8}
                 disabled={loading || success}
               />
             </div>
-            <p className="text-xs text-gray-500 mt-1">El usuario deberá cambiarla en su primer acceso</p>
+            <p className="text-xs text-gray-500 mt-1">Se establecerá directamente en Firebase Authentication.</p>
           </div>
 
           {/* Campo: Rol */}

@@ -1,10 +1,9 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { signOut } from 'firebase/auth';
-import { auth, db } from '../../../lib/firebase';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { auth } from '../../../lib/firebase';
 import { 
   Menu, 
   X, 
@@ -17,8 +16,6 @@ import {
   LayoutDashboard, 
   Settings, 
   LogOut, 
-  Building2, 
-  MapPin, 
   ShoppingBag, 
   CircleDollarSign, 
   ExternalLink,
@@ -27,36 +24,15 @@ import {
 } from 'lucide-react';
 import useSidebarStore from '../../store/sidebarStore';
 import useAuthStore from '../../store/authStore';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 
 const Sidebar = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isCollapsed = useSidebarStore((state) => state.isCollapsed);
   const toggleSidebar = useSidebarStore((state) => state.toggleSidebar);
-  const setSucursales = useSucursalStore((state) => state.setSucursales);
   const router = useRouter();
 
-  useEffect(() => {
-    const fetchSucursales = async () => {
-      try {
-        const q = query(collection(db, 'sucursales'), orderBy('name'));
-        const querySnapshot = await getDocs(q);
-        const sucursalesData = querySnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-
-        setSucursales(sucursalesData);
-      } catch (error) {
-        console.error('Error fetching sucursales for sidebar:', error);
-      }
-    };
-
-    fetchSucursales();
-  }, [setSucursales]);
-
   const pathname = router.pathname;
-  const { hasAccess, isAuthenticated, logout, currentUser, userRole } = useAuthStore();
+  const { hasAccess, isAuthenticated, logout, currentUser, userRole, isMaster } = useAuthStore();
 
   const allMenuItems = [
     {
@@ -65,7 +41,7 @@ const Sidebar = () => {
       icon: LayoutDashboard,
       href: '/dashboard',
       active: pathname === '/dashboard',
-      permission: 'dashboard'
+      permission: 'dashboard.view'
     },
     {
       id: 'perfil',
@@ -73,15 +49,15 @@ const Sidebar = () => {
       icon: User,
       href: '/perfil',
       active: pathname === '/perfil',
-      permission: 'perfil'
+      permission: null // Base autenticado
     },
     {
       id: 'directorio',
       name: 'Personal Interno',
       icon: Users,
       href: '/directorio',
-      active: pathname === '/directorio',
-      permission: 'directorio'
+      active: pathname.startsWith('/directorio'),
+      permission: 'directorio.view'
     },
     {
       id: 'clientes',
@@ -89,7 +65,7 @@ const Sidebar = () => {
       icon: UserPlus,
       href: '/clientes',
       active: pathname === '/clientes',
-      permission: 'clientes'
+      permission: 'clientes.view'
     },
     {
       id: 'paquetes',
@@ -97,7 +73,7 @@ const Sidebar = () => {
       icon: Package,
       href: '/paquetes',
       active: pathname.startsWith('/paquetes'),
-      permission: 'paquetes'
+      permission: 'paquetes.view'
     },
     {
       id: 'productos',
@@ -105,7 +81,7 @@ const Sidebar = () => {
       icon: ShoppingBag,
       href: '/productos',
       active: pathname.startsWith('/productos'),
-      permission: 'productos'
+      permission: 'productos.view'
     },
     {
       id: 'punto-de-venta',
@@ -113,7 +89,7 @@ const Sidebar = () => {
       icon: CircleDollarSign,
       href: '/punto-de-venta',
       active: pathname.startsWith('/punto-de-venta'),
-      permission: 'productos'
+      permission: 'ventas.view'
     },
     {
       id: 'clases',
@@ -121,7 +97,7 @@ const Sidebar = () => {
       icon: Calendar,
       href: '/clases',
       active: pathname.includes('/clases') && !pathname.includes('/calendar'),
-      permission: 'clases'
+      permission: 'clases.view'
     },
     {
       id: 'calendario',
@@ -129,7 +105,7 @@ const Sidebar = () => {
       icon: Calendar,
       href: '/clases/calendar',
       active: pathname.includes('/calendar'),
-      permission: 'calendario'
+      permission: 'clases.calendar.view'
     },
     {
       id: 'configuracion',
@@ -137,15 +113,7 @@ const Sidebar = () => {
       icon: Settings,
       href: '/configuracion',
       active: pathname === '/configuracion',
-      permission: 'configuracion'
-    },
-    {
-      id: 'sucursales',
-      name: 'Sucursales',
-      icon: Building2,
-      href: '/sucursales',
-      active: pathname === '/sucursales',
-      permission: 'sucursales'
+      permission: 'configuracion.view'
     },
     {
       id: 'finanzas',
@@ -158,7 +126,7 @@ const Sidebar = () => {
   ];
 
   const menuItems = isAuthenticated
-    ? allMenuItems.filter(item => hasAccess(item.permission))
+    ? allMenuItems.filter(item => !item.permission || hasAccess(item.permission))
     : allMenuItems;
 
   const handleLogout = async () => {
@@ -243,25 +211,6 @@ const Sidebar = () => {
             </button>
           </div>
 
-          <div className={`px-4 mb-6 ${isCollapsed ? 'hidden' : 'block'}`}>
-            <div className="bg-science-800/50 rounded-xl p-3 border border-science-700/50">
-              <label className="text-[10px] text-science-400 font-bold uppercase tracking-wider mb-2 block flex items-center gap-1.5">
-                <MapPin size={12} className="text-primary" />
-                Sucursal Activa
-              </label>
-              <select
-                value={useSucursalStore((state) => state.selectedSucursal)}
-                onChange={(e) => useSucursalStore.getState().setSucursal(e.target.value)}
-                className="w-full bg-science-900 text-white text-xs rounded-lg border border-science-700 focus:border-primary focus:ring-1 focus:ring-primary outline-none py-2 px-2 transition-all cursor-pointer hover:bg-science-800"
-              >
-                <option value={ALL_SUCURSALES_ID}>Todas las sedes</option>
-                {useSucursalStore((state) => state.sucursales).map((sucursal) => (
-                  <option key={sucursal.id} value={sucursal.id}>{sucursal.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
           <nav className={`flex-1 overflow-y-auto custom-scrollbar ${isCollapsed ? 'px-3' : 'px-4'}`}>
             {!isCollapsed && (
               <p className="text-[10px] font-black text-science-500 uppercase tracking-[0.2em] mb-4 px-2">
@@ -290,7 +239,9 @@ const Sidebar = () => {
               {!isCollapsed && (
                 <div className="overflow-hidden flex-1 text-left">
                   <p className="text-xs font-bold text-white truncate">{currentUser?.displayName || auth.currentUser?.displayName || 'Mi Perfil'}</p>
-                  <p className="text-[10px] text-science-400 font-medium capitalize truncate">{userRole || 'Usuario'}</p>
+                  <p className="text-[10px] text-science-400 font-medium capitalize truncate">
+                    {isMaster ? 'MASTER' : (userRole || 'Staff')}
+                  </p>
                 </div>
               )}
             </Link>
@@ -318,26 +269,6 @@ const Sidebar = () => {
           <button onClick={() => setSidebarOpen(false)} className="text-science-400 hover:text-white transition-colors p-1.5 rounded-lg">
             <X size={22} />
           </button>
-        </div>
-
-        {/* Selector de Sucursal en Móvil */}
-        <div className="p-4 border-b border-science-800/80">
-          <div className="bg-science-800/60 rounded-xl p-3 border border-science-700/50">
-            <label className="text-[10px] text-science-400 font-bold uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <MapPin size={12} className="text-primary" />
-              Sucursal Activa
-            </label>
-            <select
-              value={useSucursalStore((state) => state.selectedSucursal)}
-              onChange={(e) => useSucursalStore.getState().setSucursal(e.target.value)}
-              className="w-full bg-science-900 text-white text-xs rounded-lg border border-science-700 focus:border-primary focus:ring-1 focus:ring-primary outline-none py-2 px-2 transition-all cursor-pointer"
-            >
-              <option value={ALL_SUCURSALES_ID}>Todas las sedes</option>
-              {useSucursalStore((state) => state.sucursales).map((sucursal) => (
-                <option key={sucursal.id} value={sucursal.id}>{sucursal.name}</option>
-              ))}
-            </select>
-          </div>
         </div>
 
         {/* Navegación Scrollable */}

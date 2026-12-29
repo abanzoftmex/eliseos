@@ -1,5 +1,6 @@
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../../lib/firebase';
+import { requireAnyPermission } from '../../../lib/server/requirePermission';
 
 /**
  * API para obtener todos los paquetes disponibles
@@ -9,6 +10,9 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
+
+  const actor = await requireAnyPermission(req, res, ['paquetes.view', 'paquetes.assign']);
+  if (!actor) return;
 
   try {
     console.log('Cargando paquetes desde la colección "packages"...');

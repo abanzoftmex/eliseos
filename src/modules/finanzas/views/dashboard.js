@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/router";
 import AdminLayout from "@finanzas/components/layout/AdminLayout";
+import { useAuth } from "@finanzas/context/AuthContext";
 import { useToast } from "@finanzas/components/ui/Toast";
 import SummaryCards from "@finanzas/components/dashboard/SummaryCards";
 import MonthlyTrendsChart from "@finanzas/components/charts/MonthlyTrendsChart";
@@ -10,11 +12,12 @@ import { generalService } from "@finanzas/lib/services/generalService";
 import { transactionService } from "@finanzas/lib/services/transactionService";
 import { conceptService } from "@finanzas/lib/services/conceptService";
 import { recurringExpenseService } from "@finanzas/lib/services/recurringExpenseService";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
 
 const Dashboard = () => {
+  const router = useRouter();
+  const { checkPermission } = useAuth();
   const { error, success } = useToast();
-  const { selectedSucursal, getSelectedSucursalData } = useSucursalStore();
+  const canViewPayroll = checkPermission("finanzas.payroll.view");
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState({
     entradas: 0,
@@ -34,7 +37,7 @@ const Dashboard = () => {
   useEffect(() => {
     loadDashboardData();
     updateMonthName();
-  }, [currentDate, selectedSucursal]);
+  }, [currentDate]);
 
   // Separate useEffect for recurring transactions - only on component mount
   useEffect(() => {
@@ -140,14 +143,12 @@ const Dashboard = () => {
       const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
       const endOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0, 23, 59, 59);
 
-      const branchId = selectedSucursal !== GLOBAL_SUCURSAL_ID ? selectedSucursal : null;
-
       // Load all dashboard data in parallel for the selected month
       const [summaryData, conceptsData, trendsData, allTransactions, allConcepts] = await Promise.all([
-        dashboardService.getMonthSummary(startOfMonth, endOfMonth, branchId),
-        dashboardService.getTransactionsByConceptForDateRange(startOfMonth, endOfMonth, branchId),
-        dashboardService.getMonthlyTrends(branchId),
-        transactionService.getByDateRange(startOfMonth, endOfMonth, branchId ? { sucursalId: branchId } : {}),
+        dashboardService.getMonthSummary(startOfMonth, endOfMonth),
+        dashboardService.getTransactionsByConceptForDateRange(startOfMonth, endOfMonth),
+        dashboardService.getMonthlyTrends(),
+        transactionService.getByDateRange(startOfMonth, endOfMonth, {}),
         conceptService.getAll(),
       ]);
 
@@ -244,16 +245,9 @@ const Dashboard = () => {
                 <h2 className="text-2xl font-bold text-foreground mb-1">
                   {currentMonthName}
                 </h2>
-                {selectedSucursal !== GLOBAL_SUCURSAL_ID && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-600 text-white mb-1 shadow-sm">
-                    🏢 {getSelectedSucursalData().name}
-                  </span>
-                )}
               </div>
               <p className="text-muted-foreground">
-                {selectedSucursal !== GLOBAL_SUCURSAL_ID
-                  ? `Resumen de transacciones financieras de ${getSelectedSucursalData().name}`
-                  : "Resumen de transacciones financieras global (todas las sedes)"}
+                Resumen de transacciones financieras
               </p>
             </div>
             <AdvancedDateSelector
@@ -269,6 +263,43 @@ const Dashboard = () => {
 
         {/* Summary Cards */}
         <SummaryCards summary={summary} />
+
+        {/* Sección: Nómina de Coaches (independiente de Transacciones) */}
+        {canViewPayroll && (
+          <div className="bg-white rounded-xl border border-gray-200 p-5 sm:p-6">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-bold text-[#1c4040]">Nómina de Coaches</h3>
+                <p className="text-sm text-gray-500 mt-0.5">
+                  Administra tarifas por hora, calcula automáticamente las horas semanales desde Directorio, consulta históricos y exporta reportes PDF/Excel.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push("/finanzas/nomina-coaches?tab=tarifario")}
+                  className="px-3.5 py-2 rounded-lg bg-[#1c4040] hover:bg-[#143030] text-white text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  Tarifario
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push("/finanzas/nomina-coaches?tab=generador")}
+                  className="px-3.5 py-2 rounded-lg bg-[#f4f8f8] hover:bg-[#e4eeee] text-[#1c4040] border border-[#c6dfdf] text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  Nómina semanal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push("/finanzas/nomina-coaches?tab=historial")}
+                  className="px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  Historial y exportaciones
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Charts Section */}
         <div className="space-y-6">

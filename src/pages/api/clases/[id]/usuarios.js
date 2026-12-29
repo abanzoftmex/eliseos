@@ -4,17 +4,22 @@ import {
   assignUserToClass
 } from '../../../../../lib/firebase/classesService';
 import { recordPackageSession } from '../../../../../lib/firebase/packagesService';
+import { requirePermission } from '../../../../../lib/server/requirePermission';
 
 export default async function handler(req, res) {
   const { id: classId } = req.query;
 
   // Manejar POST: Agregar participantes
   if (req.method === 'POST') {
+    const actor = await requirePermission(req, res, 'clases.enrollments.manage');
+    if (!actor) return;
     return handleAddParticipants(req, res, classId);
   }
 
   // Manejar GET: Obtener lista de participantes
   if (req.method === 'GET') {
+    const actor = await requirePermission(req, res, 'clases.view');
+    if (!actor) return;
     return handleGetParticipants(req, res, classId);
   }
 

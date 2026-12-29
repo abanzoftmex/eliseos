@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from "react";
 import { paymentService } from "../../lib/services/paymentService";
 import { useAuth } from "../../context/AuthContext";
 import FileUpload from "../ui/FileUpload";
-import Toast from "../ui/Toast";
+import { notify } from "@/utils/toast";
 import { sendEmailWithRateLimit } from "../../lib/utils";
+import { confirmDialog } from "@/utils/dialogs";
 
 const PaymentManager = ({
   transactionId,
@@ -21,7 +22,6 @@ const PaymentManager = ({
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [toast, setToast] = useState(null);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [lastCreatedPayment, setLastCreatedPayment] = useState(null);
   const [emailSending, setEmailSending] = useState(false);
@@ -60,10 +60,7 @@ const PaymentManager = ({
       setPayments(summary.payments);
     } catch (error) {
       console.error("Error loading payment data:", error);
-      setToast({
-        type: "error",
-        message: "Error al cargar los datos de pagos",
-      });
+      notify.error("Error al cargar los datos de pagos");
     } finally {
       setLoading(false);
     }
@@ -293,10 +290,7 @@ const PaymentManager = ({
         onPaymentUpdate();
       }
 
-      setToast({
-        type: "success",
-        message: "Pago registrado exitosamente",
-      });
+      notify.success("Pago registrado exitosamente");
 
       // Prepare email modal with defaults
       setLastCreatedPayment(created);
@@ -314,10 +308,7 @@ const PaymentManager = ({
       setShowEmailModal(true);
     } catch (error) {
       console.error("Error creating payment:", error);
-      setToast({
-        type: "error",
-        message: error.message || "Error al registrar el pago",
-      });
+      notify.error(error.message || "Error al registrar el pago");
     } finally {
       setSubmitting(false);
     }
@@ -325,7 +316,13 @@ const PaymentManager = ({
 
   // Delete payment
   const handleDeletePayment = async (paymentId) => {
-    if (!confirm("¿Estás seguro de que deseas eliminar este pago?")) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar pago?",
+      description: "¿Estás seguro de que deseas eliminar este pago?",
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -337,16 +334,10 @@ const PaymentManager = ({
         onPaymentUpdate();
       }
 
-      setToast({
-        type: "success",
-        message: "Pago eliminado exitosamente",
-      });
+      notify.success("Pago eliminado exitosamente");
     } catch (error) {
       console.error("Error deleting payment:", error);
-      setToast({
-        type: "error",
-        message: error.message || "Error al eliminar el pago",
-      });
+      notify.error(error.message || "Error al eliminar el pago");
     }
   };
 
@@ -691,15 +682,6 @@ const PaymentManager = ({
         </div>
       )}
 
-      {/* Toast Notifications */}
-      {toast && (
-        <Toast
-          type={toast.type}
-          message={toast.message}
-          onClose={() => setToast(null)}
-        />
-      )}
-
       {/* Send Receipt Modal */}
       {showEmailModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50">
@@ -994,7 +976,7 @@ const PaymentManager = ({
                     });
                     await sendEmailWithRateLimit(email, subject, html);
                     setShowEmailModal(false);
-                    setToast({ type: "success", message: "Correo enviado" });
+                    notify.success("Correo enviado");
                   } catch (err) {
                     console.error("Error sending email:", err);
                     setEmailError("Error al enviar el correo");

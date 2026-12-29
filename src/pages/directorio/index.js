@@ -58,8 +58,12 @@ export async function getServerSideProps(context) {
       ? `https://${process.env.VERCEL_URL}` 
       : (process.env.NEXTAUTH_URL || (host ? `${protocol}://${host}` : ''));
 
-    // Fetch profesionales iniciales
-    const directorioResponse = await fetch(`${baseUrl}/api/directorio?limit=50`);
+    // Reenviar cookie de sesión para autorización SSR
+    const directorioResponse = await fetch(`${baseUrl}/api/directorio?limit=50`, {
+      headers: {
+        cookie: context.req?.headers?.cookie || '',
+      },
+    });
     const directorioResult = await directorioResponse.json();
 
     return {
@@ -71,7 +75,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'directorio.view',
         // Datos iniciales para SSR
         initialProfesionales: directorioResult.success ? directorioResult.data : []
       }
@@ -89,7 +93,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: false,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'directorio.view',
         initialProfesionales: []
       }
     };

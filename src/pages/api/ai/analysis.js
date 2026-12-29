@@ -2,6 +2,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { transactionService } from "@/modules/finanzas/services/transactionService";
 import { conceptService } from "@/modules/finanzas/services/conceptService";
 import { providerService } from "@/modules/finanzas/services/providerService";
+import { requirePermission } from "../../../../lib/server/requirePermission";
 
 const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY);
 
@@ -9,6 +10,9 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ message: "Method not allowed" });
   }
+
+  const actor = await requirePermission(req, res, "finanzas.analisisIA.view");
+  if (!actor) return;
 
   try {
     const { timeframe = "month" } = req.body;

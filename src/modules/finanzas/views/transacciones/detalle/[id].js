@@ -11,6 +11,7 @@ import { providerService } from "@finanzas/lib/services/providerService";
 import { paymentService } from "@finanzas/lib/services/paymentService";
 import { logService } from "@finanzas/lib/services/logService";
 import { generalService } from "@finanzas/lib/services/generalService";
+import { confirmDialog } from "@/utils/dialogs";
 import {
   FileText,
   TrendingUp,
@@ -177,7 +178,13 @@ const TransactionDetail = () => {
       return;
     }
 
-    if (!confirm("¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer.")) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar transacción?",
+      description: "¿Estás seguro de que deseas eliminar esta transacción? Esta acción no se puede deshacer.",
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 

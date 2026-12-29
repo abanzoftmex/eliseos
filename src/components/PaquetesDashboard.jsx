@@ -29,6 +29,7 @@ import {
   updateAssignedPackage
 } from '../../lib/firebase/packagesService';
 import EditarPaqueteAsignadoModal from './EditarPaqueteAsignadoModal';
+import { confirmDialog } from '../utils/dialogs';
 
 const PaquetesDashboard = () => {
   // Estados principales
@@ -185,7 +186,13 @@ const PaquetesDashboard = () => {
   };
 
   const handleDeletePackage = async (packageId) => {
-    if (!confirm('¿Estás seguro de que quieres eliminar este paquete?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar paquete?',
+      description: '¿Estás seguro de que quieres eliminar este paquete?',
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await deletePackage(packageId);
@@ -297,7 +304,14 @@ const PaquetesDashboard = () => {
   };
 
   const handleCancelAssignment = async (assignmentId) => {
-    if (!confirm('¿Estás seguro de que quieres cancelar esta asignación?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Cancelar asignación?',
+      description: '¿Estás seguro de que quieres cancelar esta asignación?',
+      confirmText: 'Cancelar asignación',
+      cancelText: 'Volver',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await cancelUserPackage(assignmentId);

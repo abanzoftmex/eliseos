@@ -7,7 +7,6 @@ import { conceptService } from "@finanzas/lib/services/conceptService";
 import { descriptionService } from "@finanzas/lib/services/descriptionService";
 import { providerService } from "@finanzas/lib/services/providerService";
 import { generalService } from "@finanzas/lib/services/generalService";
-import { sucursalService } from "@finanzas/lib/services/sucursalService";
 import { clienteService } from "@finanzas/lib/services/clienteService";
 import { 
   Search, 
@@ -24,11 +23,9 @@ import {
   ClockIcon,
   EyeIcon,
   X,
-  MapPin,
   UserCircle
 } from "lucide-react";
 import Select from "react-select";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
 
 const Historial = () => {
   const router = useRouter();
@@ -38,21 +35,9 @@ const Historial = () => {
   const [descriptions, setDescriptions] = useState([]);
   const [providers, setProviders] = useState([]);
   const [generals, setGenerals] = useState([]);
-  const [sucursales, setSucursales] = useState([]);
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const { selectedSucursal, getSelectedSucursalData } = useSucursalStore();
-
-  // Sincronizar sucursal seleccionada del store con los filtros locales
-  useEffect(() => {
-    if (selectedSucursal !== GLOBAL_SUCURSAL_ID) {
-      setFilters(prev => ({ ...prev, sucursalId: selectedSucursal }));
-    } else {
-      setFilters(prev => ({ ...prev, sucursalId: "" }));
-    }
-    setCurrentPage(1);
-  }, [selectedSucursal]);
 
   // Custom styles for React Select
   const selectStyles = {
@@ -139,14 +124,6 @@ const Historial = () => {
     }))
   ];
 
-  const sucursalOptions = [
-    { value: "", label: "Todas las sucursales" },
-    ...sucursales.map(sucursal => ({
-      value: sucursal.id,
-      label: sucursal.name
-    }))
-  ];
-
   const clienteOptions = [
     { value: "", label: "Todos los clientes" },
     ...clientes.map(cliente => ({
@@ -162,7 +139,6 @@ const Historial = () => {
     providerId: "",
     generalId: "",
     status: "",
-    sucursalId: "",
     clienteId: "",
     search: "",
     startDate: "",
@@ -182,18 +158,16 @@ const Historial = () => {
 
   const loadInitialData = async () => {
     try {
-      const [conceptsData, providersData, generalsData, sucursalesData, clientesResult] = await Promise.all([
+      const [conceptsData, providersData, generalsData, clientesResult] = await Promise.all([
         conceptService.getAll(),
         providerService.getAll(),
         generalService.getAll(),
-        sucursalService.getAll(),
         clienteService.getAll(),
       ]);
 
       setConcepts(conceptsData);
       setProviders(providersData);
       setGenerals(generalsData);
-      setSucursales(sucursalesData);
       setClientes(clientesResult.clientes || []);
       setInitialDataLoaded(true);
     } catch (err) {
@@ -245,7 +219,6 @@ const Historial = () => {
         conceptId: filters.conceptId || undefined,
         providerId: filters.providerId || undefined,
         generalId: filters.generalId || undefined,
-        sucursalId: filters.sucursalId || undefined,
         clienteId: filters.clienteId || undefined,
         // Don't include status filter for stats
       };
@@ -285,7 +258,6 @@ const Historial = () => {
           providerId: filters.providerId || undefined,
           generalId: filters.generalId || undefined,
           status: filters.status || undefined,
-          sucursalId: filters.sucursalId || undefined,
           clienteId: filters.clienteId || undefined,
         };
 
@@ -348,14 +320,14 @@ const Historial = () => {
     };
 
     loadTransactions();
-  }, [filters, currentPage, concepts, providers, generals, sucursales, clientes, itemsPerPage, initialDataLoaded]);
+  }, [filters, currentPage, concepts, providers, generals, clientes, itemsPerPage, initialDataLoaded]);
 
   // Load statistics when date or non-status filters change
   useEffect(() => {
     if (initialDataLoaded && filters.startDate && filters.endDate) {
       loadStatistics();
     }
-  }, [filters.startDate, filters.endDate, filters.type, filters.conceptId, filters.providerId, filters.generalId, filters.sucursalId, filters.clienteId, initialDataLoaded]);
+  }, [filters.startDate, filters.endDate, filters.type, filters.conceptId, filters.providerId, filters.generalId, filters.clienteId, initialDataLoaded]);
 
   const handleFilterChange = (key, value) => {
     setFilters((prev) => {
@@ -407,7 +379,6 @@ const Historial = () => {
       providerId: "",
       generalId: "",
       status: "",
-      sucursalId: "",
       clienteId: "",
       search: "",
       startDate: formatDateForInput(firstDay),
@@ -488,12 +459,6 @@ const Historial = () => {
     return general ? general.name : "N/A";
   };
 
-  const getSucursalName = (sucursalId) => {
-    if (!sucursalId) return "N/A";
-    const sucursal = sucursales.find((s) => s.id === sucursalId);
-    return sucursal ? sucursal.name : "N/A";
-  };
-
   const getClienteName = (clienteId) => {
     if (!clienteId) return "N/A";
     const cliente = clientes.find((c) => c.id === clienteId);
@@ -553,15 +518,6 @@ const Historial = () => {
       });
     }
     
-    if (filters.sucursalId) {
-      const sucursal = sucursales.find(s => s.id === filters.sucursalId);
-      activeFilters.push({
-        label: 'Sucursal',
-        value: sucursal ? sucursal.name : 'Desconocido',
-        icon: MapPin
-      });
-    }
-    
     if (filters.clienteId) {
       const cliente = clientes.find(c => c.id === filters.clienteId);
       activeFilters.push({
@@ -608,16 +564,9 @@ const Historial = () => {
               <div>
                 <div className="flex items-center space-x-2 flex-wrap gap-y-2">
                   <h1 className="text-2xl font-bold text-gray-900">Historial</h1>
-                  {selectedSucursal !== GLOBAL_SUCURSAL_ID && (
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-700 text-white shadow-sm">
-                      🏢 {getSelectedSucursalData().name}
-                    </span>
-                  )}
                 </div>
                 <p className="text-gray-600 mt-1">
-                  {selectedSucursal !== GLOBAL_SUCURSAL_ID
-                    ? `Transacciones registradas en ${getSelectedSucursalData().name}`
-                    : "Consulta y filtra todas las transacciones (global)"}
+                  Consulta y filtra todas las transacciones
                 </p>
               </div>
             </div>
@@ -731,23 +680,6 @@ const Historial = () => {
                   value={providerOptions.find(option => option.value === filters.providerId)}
                   onChange={(selectedOption) => handleFilterChange("providerId", selectedOption?.value || "")}
                   options={providerOptions}
-                  styles={selectStyles}
-                  placeholder="Seleccionar..."
-                  isClearable
-                  isSearchable
-                />
-              </div>
-
-              {/* Sucursal Filter */}
-              <div className="flex flex-col">
-                <label className="flex items-center text-sm font-medium text-gray-700 mb-2">
-                  <MapPin className="w-4 h-4 mr-1.5" />
-                  Sucursal
-                </label>
-                <Select
-                  value={sucursalOptions.find(option => option.value === filters.sucursalId)}
-                  onChange={(selectedOption) => handleFilterChange("sucursalId", selectedOption?.value || "")}
-                  options={sucursalOptions}
                   styles={selectStyles}
                   placeholder="Seleccionar..."
                   isClearable
@@ -901,9 +833,6 @@ const Historial = () => {
                         Proveedor/Cliente
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                        Sucursal
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                         Monto
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -943,9 +872,6 @@ const Historial = () => {
                           {transaction.type === "entrada" 
                             ? getClienteName(transaction.clienteId)
                             : getProviderName(transaction.providerId, transaction)}
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">
-                          {getSucursalName(transaction.sucursalId)}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-foreground">
                           {formatCurrency(transaction.amount)}
@@ -1000,11 +926,6 @@ const Historial = () => {
                             ? getClienteName(transaction.clienteId)
                             : getProviderName(transaction.providerId, transaction)}
                         </p>
-                        {transaction.sucursalId && (
-                          <p className="text-sm text-muted-foreground">
-                            📍 {getSucursalName(transaction.sucursalId)}
-                          </p>
-                        )}
                       </div>
                       <div className="text-right">
                         <p className="text-lg font-semibold text-foreground">

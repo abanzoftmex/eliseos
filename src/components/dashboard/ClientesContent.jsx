@@ -31,7 +31,6 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import ConfirmDeleteModal from '../ConfirmDeleteModal';
 import useViewStore from '../../store/viewStore';
-import useSucursalStore from '../../store/sucursalStore';
 import ClientesSkeleton from '../common/ClientesSkeleton';
 import { showSuccessToast, showErrorToast } from '../../utils/toast';
 import NotasSidePanel from '../NotasSidePanel';
@@ -49,32 +48,6 @@ export const invalidateClientesCache = () => {
 const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts = { normalDrafts: {}, atletaDrafts: {} }, filterType = null, sortBy = 'nombre' }) => {
   const router = useRouter();
   const { viewMode } = useViewStore();
-  const sucursales = useSucursalStore((state) => state.sucursales);
-  const explicitSucursalFilter =
-    typeof router.query.sucursal === 'string' ? router.query.sucursal : '';
-
-  // Helper para obtener nombres de sucursales
-  const getSucursalesNames = (cliente) => {
-    const sucursalesArray = Array.isArray(cliente.sucursales)
-      ? cliente.sucursales
-      : (cliente.sucursal ? [cliente.sucursal] : []);
-
-    if (sucursalesArray.length === 0) return ['Sin sucursal'];
-
-    return sucursalesArray.map(sucursalId => {
-      // Si sucursalId ya es un nombre (string largo), devolverlo directamente
-      if (typeof sucursalId === 'string' && sucursalId.length > 25) {
-        return sucursalId;
-      }
-
-      const sucursal = sucursales.find(s => s.id === sucursalId);
-      if (!sucursal) {
-        // Si no se encuentra, devolver el ID tal cual (podría ser un nombre guardado directamente)
-        return sucursalId;
-      }
-      return sucursal.name;
-    });
-  };
   const { userRole } = useAuthStore();
   // REMOVED: Draft states - draft functionality has been eliminated
 
@@ -123,7 +96,7 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
   };
 
   // Construir URL para el cache key
-  const buildClientesUrl = (page, search, sucursalFilter, tipoFilter, sortByParam) => {
+  const buildClientesUrl = (page, search, tipoFilter, sortByParam) => {
     const url = new URL('/api/clientes', window.location.origin);
     url.searchParams.set('page', page.toString());
     url.searchParams.set('pageSize', itemsPerPage.toString());
@@ -131,11 +104,6 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
 
     if (hasExplicitSearch) {
       url.searchParams.set('search', search.trim());
-    }
-
-    // Solo aplicar filtro de sucursal cuando sea explícito en esta pantalla.
-    if (sucursalFilter && sucursalFilter !== 'todas') {
-      url.searchParams.set('sucursal', sucursalFilter);
     }
 
     if (tipoFilter && tipoFilter !== 'todos') {
@@ -158,7 +126,7 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
   };
 
   // Usar SWR para caché automático
-  const clientesUrl = buildClientesUrl(currentPage, searchTerm, explicitSucursalFilter, filterType, sortBy);
+  const clientesUrl = buildClientesUrl(currentPage, searchTerm, filterType, sortBy);
   const { data: clientesData, error, isLoading } = useSWR(
     clientesUrl,
     fetcher,
@@ -186,7 +154,7 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
       setCurrentPage(1);
       router.replace({ pathname: router.pathname, query: { ...router.query, page: 1 } }, undefined, { shallow: true });
     }
-  }, [explicitSucursalFilter, filterType]);
+  }, [filterType]);
 
   // Búsqueda en tiempo real
   useEffect(() => {
@@ -450,9 +418,6 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
 
                     {/* Tags row */}
                     <div className="mt-3 pt-3 border-t border-gray-50 flex flex-wrap gap-1.5">
-                      {getSucursalesNames(cliente).map((nombre, idx) => (
-                        <span key={idx} className="px-2.5 py-1 rounded-md text-xs font-medium bg-gray-50 text-gray-500">{nombre}</span>
-                      ))}
                       {cliente.ultimaConsulta?.diagnostico && (
                         <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-50 text-emerald-600 truncate max-w-[150px]">{cliente.ultimaConsulta.diagnostico}</span>
                       )}
@@ -500,7 +465,6 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
                   <th className="px-5 py-3 text-left text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Cliente</th>
                   <th className="px-5 py-3 text-left text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Expediente</th>
                   <th className="px-5 py-3 text-left text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Contacto</th>
-                  <th className="px-5 py-3 text-left text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Sucursal</th>
                   <th className="px-5 py-3 text-left text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Diagnóstico / Objetivo</th>
                   <th className="px-5 py-3 text-right text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Acciones</th>
                 </tr>
@@ -554,14 +518,6 @@ const ClientesContent = ({ searchTerm = '', initialClientes = [], initialDrafts 
                         {cliente.responsable && (
                           <p className="text-xs text-gray-500 font-medium">{cliente.responsable}</p>
                         )}
-                      </div>
-                    </td>
-
-                    <td className="px-5 py-3.5">
-                      <div className="flex flex-wrap gap-1">
-                        {getSucursalesNames(cliente).map((nombre, idx) => (
-                          <span key={idx} className="px-2 py-0.5 text-xs font-medium rounded-md bg-cyan-50 text-cyan-700">{nombre}</span>
-                        ))}
                       </div>
                     </td>
 

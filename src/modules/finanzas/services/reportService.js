@@ -26,16 +26,13 @@ export const reportService = {
             generalId: filters.generalId,
             conceptId: filters.conceptId,
             subconceptId: filters.subconceptId,
-            division: filters.division,
-            sucursalId: filters.sucursalId
+            division: filters.division
           }
         );
 
         // Obtener TODAS las transacciones pendientes hasta el mes del reporte
         // Solo incluir gastos pendientes que sean del mes del reporte o anteriores
-        const allTransactions = await transactionService.getAll(
-          filters.sucursalId && filters.sucursalId !== 'global' ? { sucursalId: filters.sucursalId } : {}
-        );
+        const allTransactions = await transactionService.getAll({});
         const reportEndDate = new Date(filters.endDate);
         const reportYear = reportEndDate.getFullYear();
         const reportMonth = reportEndDate.getMonth(); // 0-based (0=enero, 11=diciembre)
@@ -71,11 +68,6 @@ export const reportService = {
           }
           
           if (filters.subconceptId && transaction.subconceptId !== filters.subconceptId) {
-            return false;
-          }
-          
-          // Filtro de sucursal
-          if (filters.sucursalId && filters.sucursalId !== 'global' && transaction.sucursalId !== filters.sucursalId) {
             return false;
           }
 
@@ -219,7 +211,7 @@ export const reportService = {
           // Si estamos viendo octubre, buscamos el arrastre calculado PARA octubre (desde septiembre)
           
           console.log(`🔍 Buscando arrastre calculado PARA ${month}/${year}`);
-          monthlyCarryover = await carryoverService.calculateCarryoverForSucursal(year, month, filters.sucursalId);
+          monthlyCarryover = await carryoverService.getCarryoverForMonth(year, month);
           console.log('📊 Resultado de carryover desde registro:', monthlyCarryover);
           
           if (monthlyCarryover && monthlyCarryover.saldoArrastre > 0) {

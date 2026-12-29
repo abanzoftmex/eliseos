@@ -1,5 +1,6 @@
 import { db } from '../../../../lib/firebase';
 import { collection, query, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { requireAuth } from '../../../../lib/server/requirePermission';
 
 /**
  * API para eliminar URLs cortas
@@ -13,6 +14,9 @@ export default async function handler(req, res) {
   if (req.method !== 'DELETE') {
     return res.status(405).json({ error: 'Método no permitido' });
   }
+
+  const actor = await requireAuth(req, res);
+  if (!actor) return;
 
   try {
     const { consultaId } = req.body;

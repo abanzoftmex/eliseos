@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -30,6 +30,21 @@ function UploadPaymentEvidenceContent() {
   const [monto, setMonto] = useState('');
   const [success, setSuccess] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [stripeConfigured, setStripeConfigured] = useState(false);
+  const idempotencyKeyRef = useRef(
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
+
+  useEffect(() => {
+    fetch('/api/portal-usuarios/estado-de-cuenta')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j) setStripeConfigured(Boolean(j.stripeConfigured));
+      })
+      .catch(() => {});
+  }, []);
 
   const handleStripeCheckout = async () => {
     if (!id) return;
@@ -61,6 +76,10 @@ function UploadPaymentEvidenceContent() {
     const selected = e.target.files[0];
     if (selected) {
       setFile(selected);
+      idempotencyKeyRef.current =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const reader = new FileReader();
       reader.onloadend = () => setPreview(reader.result);
       reader.readAsDataURL(selected);
@@ -69,8 +88,9 @@ function UploadPaymentEvidenceContent() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!file || !monto) {
-      toast.error('Por favor completa todos los campos');
+    const numericMonto = Number(monto);
+    if (!file || !monto || !Number.isFinite(numericMonto) || numericMonto <= 0) {
+      toast.error('Ingresa un monto válido mayor a $0.00 y adjunta tu comprobante');
       return;
     }
 
@@ -90,12 +110,21 @@ function UploadPaymentEvidenceContent() {
         : '/api/portal-usuarios/reportar-pago';
 
       const body = isCargoPos
-        ? { cargoId: itemId, monto: Number(monto), evidenciaUrl: downloadURL, notas: 'Reportado desde el portal' }
-        : { assignmentId: itemId, amount: Number(monto), evidenceUrl: downloadURL, notes: 'Reportado desde el portal de usuario' };
+        ? {
+            cargoId: itemId,
+            monto: numericMonto,
+            evidenciaUrl: downloadURL,
+            notas: 'Reportado desde el portal',
+            idempotencyKey: idempotencyKeyRef.current,
+          }
+        : { assignmentId: itemId, amount: numericMonto, evidenceUrl: downloadURL, notes: 'Reportado desde el portal de usuario' };
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
         body: JSON.stringify(body),
       });
 
@@ -167,19 +196,29 @@ function UploadPaymentEvidenceContent() {
           </div>
           <div>
             <h3 className="text-sm font-black text-science-900 leading-tight">Pagar con tarjeta</h3>
-            <p className="text-xs text-science-400 font-medium">Pago inmediato y seguro — sin esperar validación</p>
+            <p className="text-xs text-science-400 font-medium">
+              {stripeConfigured
+                ? 'Pago inmediato y seguro — sin esperar validación'
+                : 'Pago en línea temporalmente no disponible — sube tu comprobante abajo'}
+            </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleStripeCheckout}
-          disabled={paying}
-          className="w-full flex items-center justify-center gap-2 py-4 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all shadow-lg shadow-[#635BFF]/30 disabled:opacity-60"
-        >
-          {paying
-            ? <><Loader2 size={14} className="animate-spin" /> Redirigiendo…</>
-            : <><CreditCard size={14} /> Pagar con tarjeta</>}
-        </button>
+        {stripeConfigured ? (
+          <button
+            type="button"
+            onClick={handleStripeCheckout}
+            disabled={paying}
+            className="w-full flex items-center justify-center gap-2 py-4 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all shadow-lg shadow-[#635BFF]/30 disabled:opacity-60"
+          >
+            {paying
+              ? <><Loader2 size={14} className="animate-spin" /> Redirigiendo…</>
+              : <><CreditCard size={14} /> Pagar con tarjeta</>}
+          </button>
+        ) : (
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-600">
+            El pago con tarjeta no está habilitado por el momento. Puedes enviar tu comprobante de transferencia o depósito en el formulario inferior.
+          </div>
+        )}
       </div>
 
       {/* Separador */}
@@ -236,9 +275,17 @@ function UploadPaymentEvidenceContent() {
                   </div>
                   <input 
                      type="number"
+                     step="0.01"
+                     min="0.01"
                      required
                      value={monto}
-                     onChange={e => setMonto(e.target.value)}
+                     onChange={e => {
+                       setMonto(e.target.value);
+                       idempotencyKeyRef.current =
+                         typeof crypto !== 'undefined' && crypto.randomUUID
+                           ? crypto.randomUUID()
+                           : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+                     }}
                      placeholder="0.00"
                      className="w-full pl-12 pr-4 py-4 bg-science-50/50 border border-science-100 rounded-2xl text-sm font-black text-science-900 focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all"
                   />
