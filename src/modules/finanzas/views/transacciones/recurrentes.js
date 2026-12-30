@@ -4,6 +4,7 @@ import AdminLayout from "@finanzas/components/layout/AdminLayout";
 import ProtectedRoute from "@finanzas/components/auth/ProtectedRoute";
 import { useAuth } from "@finanzas/context/AuthContext";
 import { useToast } from "@finanzas/components/ui/Toast";
+import { confirmDialog } from "@/utils/dialogs";
 import Switch from "@finanzas/components/ui/Switch";
 import RecurringExpenseDetailsModal from "@finanzas/components/forms/RecurringExpenseDetailsModal";
 import { recurringExpenseService } from "@finanzas/lib/services/recurringExpenseService";
@@ -96,11 +97,13 @@ const GastosRecurrentes = () => {
   const handleToggleActive = async (expenseId, currentStatus) => {
     // Si se va a desactivar, mostrar confirmación
     if (currentStatus) {
-      const confirmed = confirm(
-        "¿Estás seguro de que deseas desactivar este gasto recurrente?\n\n" +
-        "⚠️ Esto eliminará todas las transacciones futuras generadas por este gasto recurrente.\n" +
-        "Las transacciones del mes actual y anteriores se mantendrán."
-      );
+      const confirmed = await confirmDialog({
+        title: "¿Desactivar gasto recurrente?",
+        description:
+          "Esto eliminará todas las transacciones futuras generadas por este gasto recurrente.\nLas transacciones del mes actual y anteriores se mantendrán.",
+        confirmText: "Desactivar",
+        variant: "warning",
+      });
       
       if (!confirmed) {
         return;
@@ -147,7 +150,13 @@ const GastosRecurrentes = () => {
   };
 
   const handleDelete = async (expenseId) => {
-    if (!confirm("¿Estás seguro de que deseas eliminar este gasto recurrente?")) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar gasto recurrente?",
+      description: "¿Estás seguro de que deseas eliminar este gasto recurrente?",
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 

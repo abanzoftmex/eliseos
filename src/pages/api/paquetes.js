@@ -1,46 +1,32 @@
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../../../lib/firebase';
+import { adminDb } from '../../core/firebase/admin.js';
+import { requireAnyPermission } from '../../../lib/server/requirePermission.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../lib/server/memberLookupAdmin.js';
+import { listPackagesAdmin } from '../../../lib/server/packagesAdminService.js';
 
-/**
- * API para obtener todos los paquetes disponibles
- * GET /api/paquetes - Lista todos los paquetes
- */
-export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createPaquetesIndexHandler(deps = {}) {
+  const checkAnyPermission = deps.requireAnyPermission || requireAnyPermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  try {
-    console.log('Cargando paquetes desde la colección "packages"...');
-    
-    // Obtener todos los paquetes
-    const snapshot = await getDocs(collection(db, 'packages'));
-    
-    console.log('Documentos encontrados:', snapshot.size);
-    
-    const allPackages = [];
-    snapshot.forEach((doc) => {
-      const data = doc.data();
-      console.log('Paquete encontrado:', doc.id, data);
-      allPackages.push({
-        id: doc.id,
-        ...data
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
+
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
+    }
+
+    const actor = await checkAnyPermission(req, res, ['paquetes.view', 'paquetes.assign']);
+    if (!actor) return;
+
+    try {
+      const packages = await listPackagesAdmin(dbSvc);
+      return res.status(200).json({
+        success: true,
+        packages,
       });
-    });
-    
-    console.log('Total de paquetes cargados:', allPackages.length);
-
-    return res.status(200).json({
-      success: true,
-      packages: allPackages
-    });
-
-  } catch (error) {
-    console.error('Error in /api/paquetes:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Error interno del servidor',
-      packages: []
-    });
-  }
+    } catch (error) {
+      return handleApiError(res, error, 'Error in GET /api/paquetes', 'Error interno del servidor');
+    }
+  };
 }
+
+export default createPaquetesIndexHandler();

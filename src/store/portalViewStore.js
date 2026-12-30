@@ -9,10 +9,6 @@ const usePortalViewStore = create(
       miScienceView: 'calendar',
       setMiScienceView: (view) => set({ miScienceView: view }),
 
-      // Tab de sucursal activa (índice)
-      miScienceActiveTab: 0,
-      setMiScienceActiveTab: (tab) => set({ miScienceActiveTab: tab }),
-
       // Modo calendario: 'week' | 'month'
       miScienceCalendarMode: 'week',
       setMiScienceCalendarMode: (mode) => set({ miScienceCalendarMode: mode }),

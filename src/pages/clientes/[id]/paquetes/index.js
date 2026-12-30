@@ -17,9 +17,9 @@ import {
 import Layout from '../../../../components/layout/Layout';
 import AssignedPackageCard from '../../../../components/packages/AssignedPackageCard';
 import PackageDetailPanel from '../../../../components/packages/PackageDetailPanel';
-import useSucursalStore from '../../../../store/sucursalStore';
 import { assignPackageToUser, removePackageFromUser, getPackages, formatPrice } from '../../../../../lib/firebase/packagesService';
 import { calcularDiasRestantes, formatearDiasRestantes } from '../../../../utils/packageUtils';
+import { confirmDialog } from '../../../../utils/dialogs';
 
 function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, initialAvailablePackages }) {
   const router = useRouter();
@@ -35,14 +35,10 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
   const [selectedDiscount, setSelectedDiscount] = useState('');
   const [fechaAsignacion, setFechaAsignacion] = useState(new Date().toISOString().split('T')[0]);
   const [selectedPackageData, setSelectedPackageData] = useState(null);
-  const [selectedSucursalAsignacion, setSelectedSucursalAsignacion] = useState('');
   const [message, setMessage] = useState({ type: '', text: '' });
   const [isTableView, setIsTableView] = useState(false);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [selectedPackageForPanel, setSelectedPackageForPanel] = useState(null);
-
-  // Obtener sucursales del store
-  const sucursales = useSucursalStore(state => state.sucursales);
 
   // Helper para parsear el descuento seleccionado
   const getSelectedDiscountData = () => {
@@ -54,51 +50,7 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
     }
   };
 
-  // Obtener las sucursales del usuario como array
-  const userSucursales = useMemo(() => {
-    if (!user) return [];
-    return Array.isArray(user.sucursales) 
-      ? user.sucursales 
-      : (user.sucursal ? [user.sucursal] : []);
-  }, [user]);
-
-  // Filtrar paquetes disponibles según las sucursales del usuario
-  const filteredPackages = useMemo(() => {
-    if (!availablePackages || userSucursales.length === 0) return availablePackages || [];
-    
-    return availablePackages.filter(pkg => {
-      // Si el paquete no tiene sucursales definidas (o está vacío), es global
-      if (!pkg.sucursales || pkg.sucursales.length === 0) {
-        return true;
-      }
-      // Si el paquete tiene sucursales, verificar que al menos una coincida con las del usuario
-      return pkg.sucursales.some(sucId => userSucursales.includes(sucId));
-    });
-  }, [availablePackages, userSucursales]);
-
-  // Determinar las sucursales válidas para la asignación del paquete seleccionado
-  const validSucursalesForAssignment = useMemo(() => {
-    if (!selectedPackageData) return [];
-    
-    // Si el paquete es global (sin sucursales), usar las sucursales del usuario
-    if (!selectedPackageData.sucursales || selectedPackageData.sucursales.length === 0) {
-      return userSucursales;
-    }
-    
-    // Si el paquete tiene sucursales específicas, filtrar las que coincidan con las del usuario
-    return selectedPackageData.sucursales.filter(sucId => userSucursales.includes(sucId));
-  }, [selectedPackageData, userSucursales]);
-
-  // Determinar si necesitamos mostrar el selector de sucursal
-  const needsSucursalSelector = useMemo(() => {
-    return validSucursalesForAssignment.length > 1;
-  }, [validSucursalesForAssignment]);
-
-  // Helper para obtener el nombre de una sucursal
-  const getSucursalName = useCallback((sucursalId) => {
-    const sucursal = sucursales.find(s => s.id === sucursalId);
-    return sucursal ? sucursal.name : sucursalId;
-  }, [sucursales]);
+  const filteredPackages = useMemo(() => availablePackages || [], [availablePackages]);
 
   const loadUserPackages = useCallback(async () => {
     try {
@@ -123,25 +75,10 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
   const handlePackageSelection = (packageId) => {
     setSelectedPackage(packageId);
     setSelectedDiscount(''); // Reset discount when package changes
-    setSelectedSucursalAsignacion(''); // Reset sucursal when package changes
     
     // Find selected package data
     const packageData = availablePackages.find(pkg => pkg.id === packageId);
     setSelectedPackageData(packageData || null);
-
-    // Auto-seleccionar sucursal si solo hay una válida
-    if (packageData) {
-      let validSucursales;
-      if (!packageData.sucursales || packageData.sucursales.length === 0) {
-        validSucursales = userSucursales;
-      } else {
-        validSucursales = packageData.sucursales.filter(sucId => userSucursales.includes(sucId));
-      }
-      
-      if (validSucursales.length === 1) {
-        setSelectedSucursalAsignacion(validSucursales[0]);
-      }
-    }
   };
 
   const handleAssignPackage = async () => {
@@ -155,16 +92,7 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
       return;
     }
 
-    // Validar sucursal si hay múltiples opciones
-    if (needsSucursalSelector && !selectedSucursalAsignacion) {
-      setMessage({ type: 'error', text: 'Selecciona la sucursal donde se asignará el paquete' });
-      return;
-    }
-
     setAssigningPackage(true);
-    
-    // Determinar la sucursal a usar
-    const sucursalParaAsignar = selectedSucursalAsignacion || validSucursalesForAssignment[0] || userSucursales[0] || '';
     
     try {
       const discountData = getSelectedDiscountData();
@@ -172,8 +100,7 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
         id, 
         selectedPackage, 
         discountData || null,
-        fechaAsignacion, // Pasar la fecha personalizada
-        sucursalParaAsignar // Pasar la sucursal de asignación
+        fechaAsignacion // Pasar la fecha personalizada
       );
       
       if (result.success) {
@@ -183,7 +110,6 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
         setSelectedDiscount('');
         setFechaAsignacion(new Date().toISOString().split('T')[0]);
         setSelectedPackageData(null);
-        setSelectedSucursalAsignacion('');
         await loadUserPackages(); // Recargar lista
       } else {
         setMessage({ type: 'error', text: result.error });
@@ -197,7 +123,13 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
   };
 
   const handleRemovePackage = async (packageId) => {
-    if (!confirm('¿Estás seguro de que quieres remover este paquete?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Remover paquete?',
+      description: '¿Estás seguro de que quieres remover este paquete?',
+      confirmText: 'Remover',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await removePackageFromUser(id, packageId);
@@ -605,16 +537,6 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
             
             {/* Contenido del modal */}
             <div className="p-6 space-y-5">
-              {/* Info de sucursales del usuario */}
-              {userSucursales.length > 0 && (
-                <div className="bg-gray-50 rounded-xl p-3 border border-gray-200">
-                  <p className="text-xs text-gray-500 flex items-center gap-2">
-                    <FontAwesomeIcon icon={faMapMarkerAlt} className="w-3 h-3" />
-                    Sucursales del usuario: {userSucursales.map(s => getSucursalName(s)).join(', ')}
-                  </p>
-                </div>
-              )}
-
               {/* Selección de paquete */}
               <div>
                 <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 mb-2">
@@ -630,43 +552,15 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
                   {filteredPackages.map((pkg) => (
                     <option key={pkg.id} value={pkg.id}>
                       {pkg.name} - {formatPrice(pkg.price)}
-                      {pkg.sucursales && pkg.sucursales.length > 0 
-                        ? ` (${pkg.sucursales.map(s => getSucursalName(s)).join(', ')})` 
-                        : ' (Global)'}
                     </option>
                   ))}
                 </select>
                 {filteredPackages.length === 0 && (
                   <p className="text-xs text-amber-600 mt-2">
-                    No hay paquetes disponibles para las sucursales de este usuario
+                    No hay paquetes disponibles
                   </p>
                 )}
               </div>
-
-              {/* Selección de sucursal (solo si hay múltiples opciones) */}
-              {needsSucursalSelector && (
-                <div>
-                  <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 mb-2">
-                    <FontAwesomeIcon icon={faMapMarkerAlt} className="w-4 h-4 text-cyan-600" />
-                    Sucursal de asignación *
-                  </label>
-                  <select
-                    value={selectedSucursalAsignacion}
-                    onChange={(e) => setSelectedSucursalAsignacion(e.target.value)}
-                    className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 transition-all bg-gray-50 hover:bg-white font-medium"
-                  >
-                    <option value="">Selecciona una sucursal...</option>
-                    {validSucursalesForAssignment.map((sucId) => (
-                      <option key={sucId} value={sucId}>
-                        {getSucursalName(sucId)}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-gray-500 mt-2">
-                    El paquete está disponible en múltiples sucursales. Selecciona dónde se registrará esta asignación.
-                  </p>
-                </div>
-              )}
 
               {/* Selección de descuento */}
               <div>
@@ -747,7 +641,6 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
                   setSelectedDiscount('');
                   setFechaAsignacion(new Date().toISOString().split('T')[0]);
                   setSelectedPackageData(null);
-                  setSelectedSucursalAsignacion('');
                 }}
                 className="flex-1 px-5 py-3 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl font-semibold transition-all duration-200"
               >
@@ -755,7 +648,7 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
               </button>
               <button
                 onClick={handleAssignPackage}
-                disabled={assigningPackage || !selectedPackage || (needsSucursalSelector && !selectedSucursalAsignacion)}
+                disabled={assigningPackage || !selectedPackage}
                 className="flex-1 px-5 py-3 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-semibold shadow-sm hover:shadow disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 flex items-center justify-center gap-2"
               >
                 {assigningPackage ? (
@@ -792,16 +685,27 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
 export default UserPackagesPage;
 
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    anyPermissions: ['clientes.view', 'paquetes.assign'],
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {
-    // Obtener el host del request
-    const host = context.req.headers.host;
-    const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
+    const fetchHeaders = { cookie: auth.cookieHeader };
 
-    // Llamar a la API para obtener datos del usuario y sus paquetes
-    const userResponse = await fetch(`${baseUrl}/api/clientes/${id}/paquetes`);
+    // Llamar a la API para obtener datos del usuario y sus paquetes reenviando cookie de sesión
+    const userResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}/paquetes`, {
+      headers: fetchHeaders,
+    });
     
     if (!userResponse.ok) {
       return {
@@ -818,7 +722,9 @@ export async function getServerSideProps(context) {
     }
 
     // Obtener todos los paquetes disponibles
-    const packagesResponse = await fetch(`${baseUrl}/api/paquetes`);
+    const packagesResponse = await fetch(`${baseUrl}/api/paquetes`, {
+      headers: fetchHeaders,
+    });
     let availablePackages = [];
 
     if (packagesResponse.ok) {
@@ -828,6 +734,8 @@ export async function getServerSideProps(context) {
 
     return {
       props: {
+        requireAuth: true,
+        requiredPermission: 'paquetes.assign',
         initialUser: userData.user,
         initialUserType: userData.userType,
         initialUserPackages: userData.packages || [],

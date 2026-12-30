@@ -1,80 +1,81 @@
-// src/pages/api/admin/usuario-qr/[token]/pasaporte-resumen.js
-import { collection, getDocs, query, where } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { getOrCreatePassport } from '@/lib/firebase/passportService';
-import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { adminDb } from '../../../../../core/firebase/admin.js';
+import { PASSPORT_DEFAULT_YEAR } from '../../../../../../lib/domain/passportConstants.js';
+import { requireAnyPermission } from '../../../../../../lib/server/requirePermission.js';
+import {
+  getOrCreatePassportAdmin,
+  validatePassportYear,
+} from '../../../../../../lib/server/passportAdminService.js';
+import {
+  applyNoStoreHeaders,
+  handleApiError,
+  resolveMemberByQrTokenAdmin,
+} from '../../../../../../lib/server/memberLookupAdmin.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createQrPasaporteResumenHandler(deps = {}) {
+  const checkAnyPermission = deps.requireAnyPermission || requireAnyPermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  const { token, year = PASSPORT_DEFAULT_YEAR } = req.query;
-  if (!token) return res.status(400).json({ error: 'Token requerido' });
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
+    }
 
-  try {
-    const [clientesSnap, atletasSnap] = await Promise.all([
-      getDocs(query(collection(db, 'clientes'), where('qrToken', '==', token))),
-      getDocs(query(collection(db, 'atletas'), where('qrToken', '==', token)))
+    const actor = await checkAnyPermission(req, res, [
+      'accesos.qr.validate',
+      'clientes.passport.manage',
     ]);
+    if (!actor) return;
 
-    let userId = null;
-    let userType = null;
-    let userName = null;
-    let userFoto = null;
-
-    if (!clientesSnap.empty) {
-      const d = clientesSnap.docs[0];
-      userId = d.id;
-      userType = 'cliente';
-      const ud = d.data();
-      userName = `${ud.nombre || ''} ${ud.apellidoPaterno || ''} ${ud.apellidoMaterno || ''}`.trim() || ud.nombre;
-      userFoto = ud.foto || null;
-    } else if (!atletasSnap.empty) {
-      const d = atletasSnap.docs[0];
-      userId = d.id;
-      userType = 'atleta';
-      const ud = d.data();
-      userName = `${ud.nombre || ''} ${ud.apellidoPaterno || ''} ${ud.apellidoMaterno || ''}`.trim() || ud.nombre;
-      userFoto = ud.foto || null;
+    const { token, year = PASSPORT_DEFAULT_YEAR } = req.query || {};
+    if (typeof token !== 'string' || !token.trim() || token.trim().length > 128) {
+      return res.status(400).json({ error: 'Token requerido o inválido' });
     }
 
-    if (!userId) {
-      return res.status(404).json({ error: 'Usuario no encontrado para el código QR' });
+    const yearCheck = validatePassportYear(year);
+    if (!yearCheck.valid) {
+      return res.status(400).json({ error: yearCheck.error });
     }
 
-    const passportData = await getOrCreatePassport(userId, Number(year), {
-      userType,
-      userName,
-      foto: userFoto
-    });
+    try {
+      const member = await resolveMemberByQrTokenAdmin(token.trim(), dbSvc);
+      if (!member) {
+        return res.status(404).json({ error: 'Usuario no encontrado para el código QR' });
+      }
 
-    return res.status(200).json({
-      success: true,
-      userId,
-      userType,
-      userName,
-      totalSellos: passportData.passport.totalSellos,
-      sellosConstancia: passportData.passport.sellosConstancia,
-      sellosExperiencia: passportData.passport.sellosExperiencia,
-      porcentajeProgreso: passportData.passport.porcentajeProgreso,
-      proximaRecompensa: passportData.passport.proximaRecompensa,
-      meses: passportData.meses.map(m => ({
-        id: m.id,
-        nombre: m.nombre,
-        sellosObtenidosCount: m.sellosObtenidosCount,
-        mesCompleto: m.mesCompleto
-      }))
-    });
-  } catch (error) {
-    console.error('Error al obtener resumen de pasaporte por QR:', error);
-    return res.status(500).json({ error: error.message || 'Error al obtener resumen' });
-  }
+      const passportData = await getOrCreatePassportAdmin(
+        member.userId,
+        yearCheck.year,
+        {
+          userType: member.userType,
+          userName: member.userName,
+          foto: member.foto,
+        },
+        dbSvc
+      );
+
+      return res.status(200).json({
+        success: true,
+        userId: member.userId,
+        userType: member.userType,
+        userName: member.userName,
+        totalSellos: passportData.passport.totalSellos,
+        sellosConstancia: passportData.passport.sellosConstancia,
+        sellosExperiencia: passportData.passport.sellosExperiencia,
+        porcentajeProgreso: passportData.passport.porcentajeProgreso,
+        proximaRecompensa: passportData.passport.proximaRecompensa,
+        meses: passportData.meses.map((m) => ({
+          id: m.id,
+          nombre: m.nombre,
+          sellosObtenidosCount: m.sellosObtenidosCount,
+          mesCompleto: m.mesCompleto,
+        })),
+      });
+    } catch (error) {
+      return handleApiError(res, error, 'Error al obtener resumen de pasaporte por QR', 'Error al obtener resumen');
+    }
+  };
 }
+
+export default createQrPasaporteResumenHandler();

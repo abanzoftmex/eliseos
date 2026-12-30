@@ -1,108 +1,244 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { adminAuth, adminDb } from '../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../lib/server/requirePermission.js';
+import { isVerifiedMasterIdentity } from '../../../../lib/server/masterAccounts.js';
+import { isSafeDocId } from '../../../../lib/server/inputValidation.js';
+import { getTemplatePermissions } from '../../../../lib/permissions/templates.js';
+import {
+  deriveLegacyFinanzasRole,
+  resolveEffectivePermissions,
+  validatePermissionDelegation,
+} from '../../../../lib/permissions/resolver.js';
 
-const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+const ROLE_TO_TEMPLATE = {
+  admin: 'administrador_operativo',
+  coach: 'coach',
+  staff: 'coach',
+  medico: 'personal_clinico',
+  personal: 'recepcion',
+  asistente: 'recepcion',
+  invitado: 'solo_lectura',
 };
 
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const db = getFirestore(app);
+export function createUsuarioByIdHandler(deps = {}) {
+  const getAdminAuth = () => deps.adminAuth || adminAuth;
+  const getAdminDb = () => deps.adminDb || adminDb;
+  const checkPermission = deps.requirePermission || requirePermission;
 
-export default async function handler(req, res) {
-  const { id } = req.query;
+  return async function handler(req, res) {
+    const { id } = req.query || {};
 
-  if (!id) {
-    return res.status(400).json({ error: 'ID de usuario requerido' });
-  }
-
-  // PATCH: Actualizar rol o estado de usuario
-  if (req.method === 'PATCH') {
-    try {
-      const userRef = doc(db, 'users', id);
-      const userSnap = await getDoc(userRef);
-
-      if (!userSnap.exists()) {
-        return res.status(404).json({ error: 'Usuario no encontrado' });
-      }
-
-      const updates = {};
-      const { rol, activo } = req.body;
-
-      if (rol !== undefined) {
-        const rolesValidos = ['admin', 'coach', 'staff', 'medico', 'personal', 'asistente', 'invitado'];
-        if (!rolesValidos.includes(rol)) {
-          return res.status(400).json({ error: `Rol inválido: ${rol}` });
-        }
-        updates.rol = rol;
-        updates.role = rol === 'admin' ? 'administrativo' : (['coach', 'staff', 'medico'].includes(rol) ? 'operativo' : 'personal');
-        updates.sistemas = rol === 'admin' ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'];
-      }
-
-      if (activo !== undefined) {
-        updates.activo = Boolean(activo);
-      }
-
-      updates.actualizadoEl = new Date().toISOString();
-
-      await updateDoc(userRef, updates);
-
-      return res.status(200).json({
-        success: true,
-        message: 'Usuario actualizado exitosamente',
-        updates,
-      });
-    } catch (error) {
-      console.error('Error al actualizar usuario:', error);
-      return res.status(500).json({ error: error.message || 'Error interno al actualizar usuario' });
+    if (!isSafeDocId(id)) {
+      return res.status(400).json({ error: 'ID de usuario inválido o requerido' });
     }
-  }
+    const cleanId = id.trim();
 
-  // DELETE: Eliminar usuario de Firestore y Firebase Auth
-  if (req.method === 'DELETE') {
+    const actor = await checkPermission(req, res, 'configuracion.users.manage');
+    if (!actor) return;
+
+    const authSvc = getAdminAuth();
+    const dbSvc = getAdminDb();
+
+    if (!authSvc || !dbSvc) {
+      return res.status(500).json({ error: 'Firebase Admin SDK no disponible en el servidor.' });
+    }
+
+    const userRef = dbSvc.collection('users').doc(cleanId);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ error: 'Usuario no encontrado' });
+    }
+
+    const targetDoc = userSnap.data() || {};
+    let targetAuthUser = null;
     try {
-      const userRef = doc(db, 'users', id);
-      const userSnap = await getDoc(userRef);
+      targetAuthUser = await authSvc.getUser(cleanId);
+    } catch {
+      targetAuthUser = null;
+    }
 
-      if (!userSnap.exists()) {
-        return res.status(404).json({ error: 'Usuario no encontrado' });
-      }
+    const targetIsMaster =
+      targetAuthUser?.customClaims?.isMaster === true ||
+      targetDoc.isMaster === true ||
+      isVerifiedMasterIdentity(cleanId, targetDoc.email || targetAuthUser?.email);
 
-      // Si existen credenciales de Admin SDK, eliminar de Firebase Auth también
-      if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
-        try {
-          const admin = (await import('firebase-admin')).default;
-          if (!admin.apps.length) {
-            admin.initializeApp({
-              credential: admin.credential.cert({
-                projectId: process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-                clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-                privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-              }),
+    if (req.method === 'PATCH') {
+      try {
+        const body = req.body || {};
+
+        // Bloquear intentos de Mass Assignment de campos privilegiados
+        if (
+          body.isMaster === true ||
+          body.permissions !== undefined ||
+          body.permissionTemplate !== undefined
+        ) {
+          return res.status(403).json({
+            error: 'No está permitido modificar privilegios MASTER o permisos directos desde este endpoint.',
+          });
+        }
+
+        // Anti-autoasignación: prohibir modificar el rol o estado de la propia cuenta
+        if (actor.uid === cleanId) {
+          return res.status(403).json({
+            error: 'No puedes modificar el rol ni el estado de tu propia cuenta.',
+          });
+        }
+
+        const { rol, activo } = body;
+
+        if (rol === undefined && activo === undefined) {
+          return res.status(400).json({
+            error: 'Debes indicar al menos un campo permitido (rol o activo).',
+          });
+        }
+
+        if (targetIsMaster && (activo === false || (rol !== undefined && rol !== targetDoc.rol))) {
+          return res.status(403).json({
+            error: 'No es posible desactivar ni degradar una cuenta MASTER.',
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const updates = {
+          actualizadoEl: nowIso,
+          updatedAt: nowIso,
+        };
+
+        if (rol !== undefined) {
+          if (!ROLE_TO_TEMPLATE[rol]) {
+            return res.status(400).json({ error: `Rol inválido: ${rol}` });
+          }
+
+          // Solo MASTER puede reasignar roles y sus permisos heredados (evita escalamiento indirecto)
+          if (actor.isMaster !== true) {
+            return res.status(403).json({
+              error: 'Solo una cuenta MASTER puede modificar el rol y permisos heredados de un usuario.',
             });
           }
-          await admin.auth().deleteUser(id);
-          console.log(`Usuario ${id} eliminado de Firebase Auth`);
-        } catch (authErr) {
-          console.warn('Advertencia al eliminar de Firebase Auth:', authErr.message);
+
+          const tplId = ROLE_TO_TEMPLATE[rol];
+          const perms = getTemplatePermissions(tplId);
+          const previousPermissions = resolveEffectivePermissions({
+            userDoc: targetDoc,
+            isMaster: false,
+          });
+          const delegation = validatePermissionDelegation({
+            actorIsMaster: actor.isMaster,
+            actorUid: actor.uid,
+            targetUid: cleanId,
+            actorPermissions: actor.permissions,
+            previousPermissions,
+            nextPermissions: perms,
+            requireMasterOnly: true,
+          });
+          if (!delegation.allowed) {
+            return res.status(403).json({ error: delegation.reason });
+          }
+
+          const hasFinanzas = Object.keys(perms).some((k) => k.startsWith('finanzas.'));
+
+          updates.rol = rol;
+          updates.role = deriveLegacyFinanzasRole(perms);
+          updates.sistemas = hasFinanzas ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'];
+          if (!targetIsMaster) {
+            updates.permissionTemplate = tplId;
+            updates.permissions = perms;
+            updates.permissionModelVersion = 2;
+          }
         }
+
+        if (activo !== undefined) {
+          updates.activo = Boolean(activo);
+          try {
+            await authSvc.updateUser(cleanId, { disabled: !updates.activo });
+            if (!updates.activo) {
+              await authSvc.revokeRefreshTokens(cleanId);
+            }
+          } catch (authErr) {
+            console.warn('[api/usuarios/id] Error sincronizando disabled en Auth:', authErr?.code || authErr?.message);
+          }
+
+          if (targetDoc.directorioId) {
+            await dbSvc.collection('directorio').doc(targetDoc.directorioId).update({
+              activo: updates.activo,
+              status: updates.activo ? 'active' : 'inactive',
+              updatedAt: nowIso,
+            });
+          }
+        }
+
+        await userRef.update(updates);
+
+        await dbSvc.collection('permissionAuditLogs').add({
+          action: 'user_updated',
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          targetUid: cleanId,
+          changes: { rol, activo },
+          timestamp: nowIso,
+        });
+
+        return res.status(200).json({
+          success: true,
+          message: 'Usuario actualizado exitosamente',
+          updates,
+        });
+      } catch (error) {
+        console.error('[api/usuarios/id] PATCH error:', error?.code || error?.message);
+        return res.status(500).json({ error: 'Error interno al actualizar usuario' });
       }
-
-      await deleteDoc(userRef);
-
-      return res.status(200).json({
-        success: true,
-        message: 'Usuario eliminado exitosamente',
-      });
-    } catch (error) {
-      console.error('Error al eliminar usuario:', error);
-      return res.status(500).json({ error: error.message || 'Error interno al eliminar usuario' });
     }
-  }
 
-  return res.status(405).json({ error: 'Método no permitido' });
+    if (req.method === 'DELETE') {
+      try {
+        if (targetIsMaster) {
+          return res.status(403).json({
+            error: 'No es posible eliminar una cuenta MASTER.',
+          });
+        }
+
+        if (actor.uid === cleanId) {
+          return res.status(403).json({
+            error: 'No puedes eliminar tu propia cuenta.',
+          });
+        }
+
+        if (actor.isMaster !== true) {
+          return res.status(403).json({
+            error: 'Solo una cuenta MASTER puede eliminar cuentas administrativas.',
+          });
+        }
+
+        try {
+          await authSvc.deleteUser(cleanId);
+        } catch (authErr) {
+          if (authErr.code !== 'auth/user-not-found') {
+            console.warn('[api/usuarios/id] Error eliminando Auth:', authErr?.code || authErr?.message);
+          }
+        }
+
+        await userRef.delete();
+
+        await dbSvc.collection('permissionAuditLogs').add({
+          action: 'user_deleted',
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          targetUid: cleanId,
+          targetEmail: targetDoc.email || '',
+          timestamp: new Date().toISOString(),
+        });
+
+        return res.status(200).json({
+          success: true,
+          message: 'Usuario eliminado exitosamente',
+        });
+      } catch (error) {
+        console.error('[api/usuarios/id] DELETE error:', error?.code || error?.message);
+        return res.status(500).json({ error: 'Error interno al eliminar usuario' });
+      }
+    }
+
+    return res.status(405).json({ error: 'Método no permitido' });
+  };
 }
+
+export default createUsuarioByIdHandler();

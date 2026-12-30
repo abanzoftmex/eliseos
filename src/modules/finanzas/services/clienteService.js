@@ -20,11 +20,6 @@ export const clienteService = {
       let q = query(clientesRef);
       
       // Apply filters
-      if (filters.sucursal) {
-        // Buscar clientes que tengan esta sucursal en su array
-        q = query(q, where('sucursales', 'array-contains', filters.sucursal));
-      }
-      
       if (filters.tipo) {
         q = query(q, where('tipo', '==', filters.tipo));
       }

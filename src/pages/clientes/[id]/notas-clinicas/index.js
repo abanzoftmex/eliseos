@@ -20,6 +20,7 @@ import { generateNotaPDF } from '../../../../utils/pdfGenerator';
 import NotaCard from '../../../../components/notas-clinicas/NotaCard';
 import HojaClinicaModal from '../../../../components/notas-clinicas/HojaClinicaModal';
 import HojaClinicaViewerModal from '../../../../components/notas-clinicas/HojaClinicaViewerModal';
+import { confirmDialog } from '../../../../utils/dialogs';
 
 export default function NotasClinicasPage({ initialUser, initialNotas, rawCliente }) {
   const router = useRouter();
@@ -102,7 +103,13 @@ export default function NotasClinicasPage({ initialUser, initialNotas, rawClient
   };
 
   const handleDeleteNota = async (notaId) => {
-    if (!window.confirm('¿Estás seguro de que deseas eliminar esta hoja clínica?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar hoja clínica?',
+      description: '¿Estás seguro de que deseas eliminar esta hoja clínica?',
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       const result = await deleteNotaClinica(id, notaId);
@@ -311,14 +318,26 @@ export default function NotasClinicasPage({ initialUser, initialNotas, rawClient
 }
 
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'clientes.clinical.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {
-    const host = context.req.headers.host;
-    const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
+    const fetchHeaders = { cookie: auth.cookieHeader };
 
-    const userResponse = await fetch(`${baseUrl}/api/clientes/${id}`);
+    const userResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}`, {
+      headers: fetchHeaders,
+    });
     if (!userResponse.ok) {
       return { notFound: true };
     }
@@ -339,7 +358,9 @@ export async function getServerSideProps(context) {
       type: 'cliente'
     };
 
-    const notasResponse = await fetch(`${baseUrl}/api/clientes/${id}/notas-clinicas`);
+    const notasResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}/notas-clinicas`, {
+      headers: fetchHeaders,
+    });
     let initialNotas = [];
 
     if (notasResponse.ok) {
@@ -349,6 +370,8 @@ export async function getServerSideProps(context) {
 
     return {
       props: {
+        requireAuth: true,
+        requiredPermission: 'clientes.clinical.view',
         initialUser: user,
         rawCliente: cliente,
         initialNotas

@@ -14,7 +14,6 @@ import {
   faMagnifyingGlass as faSearch, 
   faTimes as faX 
 } from '@fortawesome/free-solid-svg-icons';
-import useSucursalStore from '../../store/sucursalStore';
 
 import { 
   createClass,
@@ -26,7 +25,6 @@ import {
 function NuevaClasePage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
-  const sucursales = useSucursalStore((state) => state.sucursales);
   
   // Estados para búsqueda de clientes
   const [clienteSearch, setClienteSearch] = useState('');
@@ -48,7 +46,6 @@ function NuevaClasePage() {
     precio: '',
     duracion: '60',
     ubicacion: '',
-    sucursal: '',
     maxParticipantes: '20',
     equipamientoNecesario: '',
     // Modo de programación: 'recurrente' o 'especifica'
@@ -232,7 +229,6 @@ function NuevaClasePage() {
         precio: parseFloat(formData.precio) || 0,
         duracion: parseInt(formData.duracion) || 60,
         ubicacion: formData.ubicacion.trim(),
-        sucursal: formData.sucursal || '',
         equipamientoNecesario: formData.equipamientoNecesario 
           ? formData.equipamientoNecesario.split(',').map(item => item.trim())
           : [],
@@ -483,25 +479,6 @@ function NuevaClasePage() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500"
                     placeholder="Salón, gimnasio, piscina..."
                   />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Sucursal
-                  </label>
-                  <select
-                    name="sucursal"
-                    value={formData.sucursal}
-                    onChange={handleInputChange}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500"
-                  >
-                    <option value="">Sin sucursal</option>
-                    {sucursales.map((sucursal) => (
-                      <option key={sucursal.id} value={sucursal.id}>
-                        {sucursal.name}
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
 

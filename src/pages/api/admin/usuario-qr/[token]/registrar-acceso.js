@@ -1,65 +1,94 @@
-import { collection, addDoc, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
-import { db } from '../../../../../../lib/firebase';
+import { FieldValue } from 'firebase-admin/firestore';
+import { adminDb } from '../../../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../../../lib/server/requirePermission.js';
+import {
+  HttpError,
+  applyNoStoreHeaders,
+  handleApiError,
+  resolveMemberByQrTokenAdmin,
+} from '../../../../../../lib/server/memberLookupAdmin.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+const ACCESS_DUPLICATE_WINDOW_MS = 15 * 1000;
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole  = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+export function createRegistrarAccesoHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
+  const nowFn = deps.now || (() => Date.now());
+  const cooldownMs = typeof deps.cooldownMs === 'number' ? deps.cooldownMs : ACCESS_DUPLICATE_WINDOW_MS;
 
-  const { token } = req.query;
-  const { registradoPor = 'Administrador', sucursal = null, sucursalNombre = null } = req.body || {};
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  if (!token) return res.status(400).json({ error: 'Token requerido' });
-
-  try {
-    // Resolver userId y nombre desde el qrToken
-    const [clientesSnap, atletasSnap] = await Promise.all([
-      getDocs(query(collection(db, 'clientes'), where('qrToken', '==', token))),
-      getDocs(query(collection(db, 'atletas'),  where('qrToken', '==', token))),
-    ]);
-
-    let userId = null, userType = null, userName = null;
-
-    if (!clientesSnap.empty) {
-      const d = clientesSnap.docs[0];
-      userId   = d.id;
-      userType = 'cliente';
-      const ud = d.data();
-      userName = `${ud.nombre || ''} ${ud.apellidoPaterno || ''} ${ud.apellidoMaterno || ''}`.trim();
-    } else if (!atletasSnap.empty) {
-      const d = atletasSnap.docs[0];
-      userId   = d.id;
-      userType = 'atleta';
-      const ud = d.data();
-      userName = `${ud.nombre || ''} ${ud.apellidoPaterno || ''} ${ud.apellidoMaterno || ''}`.trim();
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    if (!userId) {
-      return res.status(404).json({ error: 'Usuario no encontrado' });
+    const actor = await checkPermission(req, res, 'accesos.register');
+    if (!actor) return;
+
+    const { token } = req.query || {};
+    if (typeof token !== 'string' || !token.trim() || token.trim().length > 128) {
+      return res.status(400).json({ error: 'Token requerido o inválido' });
     }
+    const cleanToken = token.trim();
 
-    const acceso = await addDoc(collection(db, 'accesos'), {
-      userId,
-      userType,
-      userName,
-      qrToken:           token,
-      registradoPor,
-      registradoPorRole: authRole,
-      sucursal:          sucursal     || null,
-      sucursalNombre:    sucursalNombre || null,
-      timestamp:         serverTimestamp(),
-    });
+    // Siempre derivar identidad del registrador desde `actor` (ignorar `req.body.registradoPor`)
+    const finalRegistradoPor = actor.nombre || actor.email || 'Administrador';
+    const finalRegistradoPorRole = actor.isMaster ? 'master' : actor.rol || 'staff';
 
-    return res.status(201).json({ ok: true, accesoId: acceso.id });
-  } catch (error) {
-    console.error('Error registrando acceso:', error);
-    return res.status(500).json({ error: 'Error al registrar acceso' });
-  }
+    try {
+      const member = await resolveMemberByQrTokenAdmin(cleanToken, dbSvc);
+      if (!member) {
+        return res.status(404).json({ error: 'Usuario no encontrado' });
+      }
+
+      const lockRef = dbSvc.collection('accesosLocks').doc(member.userId);
+      const accesoRef = dbSvc.collection('accesos').doc();
+      const nowMs = nowFn();
+
+      const accesoId = await dbSvc.runTransaction(async (tx) => {
+        const lockSnap = await tx.get(lockRef);
+        if (lockSnap.exists) {
+          const lockData = lockSnap.data() || {};
+          const lastMs = Number(lockData.lastAccesoAtMs || 0);
+          if (cooldownMs > 0 && nowMs - lastMs < cooldownMs) {
+            throw new HttpError(409, 'Ya se registró un acceso para este usuario hace unos segundos.', {
+              duplicate: true,
+              accesoId: lockData.lastAccesoId || null,
+            });
+          }
+        }
+
+        tx.set(accesoRef, {
+          userId: member.userId,
+          userType: member.userType,
+          userName: member.userName,
+          qrToken: cleanToken,
+          registradoPor: finalRegistradoPor,
+          registradoPorUid: actor.uid,
+          registradoPorRole: finalRegistradoPorRole,
+          timestamp: FieldValue.serverTimestamp(),
+        });
+
+        tx.set(
+          lockRef,
+          {
+            userId: member.userId,
+            lastAccesoId: accesoRef.id,
+            lastAccesoAtMs: nowMs,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        return accesoRef.id;
+      });
+
+      return res.status(201).json({ ok: true, accesoId });
+    } catch (error) {
+      return handleApiError(res, error, 'Error registrando acceso', 'Error al registrar acceso');
+    }
+  };
 }
+
+export default createRegistrarAccesoHandler();

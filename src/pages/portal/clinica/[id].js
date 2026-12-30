@@ -12,7 +12,8 @@ import {
   FileText,
   User as UserIcon,
   AlertCircle,
-  Clock
+  Clock,
+  History
 } from 'lucide-react';
 import PortalLayout from '@/components/portal/PortalLayout';
 import ConsultaReadView from '@/components/ConsultaReadView';
@@ -66,7 +67,7 @@ function ConsultaRapidaView({ record }) {
 
   return (
     <div className="animate-fade-in space-y-6">
-      <SeccionRapida title="Datos de la Consulta" icon={User}>
+      <SeccionRapida title="Datos de la Consulta" icon={UserIcon}>
         <Campo label="Fecha de Evaluación" value={formatDate(record.fechaEvaluacion)} />
         <Campo label="Número de Expediente" value={record.numeroExpediente} />
         <Campo label="Nombre del Paciente" value={[dp.nombre, dp.apellidoPaterno, dp.apellidoMaterno].filter(Boolean).join(' ') || null} />
@@ -77,7 +78,7 @@ function ConsultaRapidaView({ record }) {
       </SeccionRapida>
 
       {(motivos || tipo) && (
-        <SeccionRapida title="Motivo y Tipo" icon={Activity}>
+        <SeccionRapida title="Motivo y Tipo" icon={ActivityIcon}>
           <Campo label="Motivo de Consulta" value={motivos} />
           <Campo label="Tipo de Padecimiento" value={tipo} />
           {record.tipoPadecimiento?.fechaPadecimiento && (

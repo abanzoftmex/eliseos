@@ -8,8 +8,7 @@ const ClienteSelector = forwardRef(({
   className = '',
   placeholder = 'Buscar cliente...',
   required = false,
-  disabled = false,
-  sucursalId = null // Optional filter by sucursal
+  disabled = false
 }, ref) => {
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -21,7 +20,7 @@ const ClienteSelector = forwardRef(({
 
   useEffect(() => {
     loadClientes();
-  }, [sucursalId]);
+  }, []);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -38,11 +37,7 @@ const ClienteSelector = forwardRef(({
     try {
       setLoading(true);
       setError(null);
-      const filters = {};
-      if (sucursalId) {
-        filters.sucursal = sucursalId;
-      }
-      const result = await clienteService.getAll(filters);
+      const result = await clienteService.getAll({});
       setClientes(result.clientes || []);
     } catch (err) {
       setError(err.message);

@@ -31,6 +31,12 @@ export default function EditarCliente() {
 
 // Server-side props para autenticación
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'clientes.edit' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Editar Miembro - Elíseos Box & Fitness",
@@ -41,7 +47,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico', 'secretario'],
+      requiredPermission: 'clientes.edit',
     }
   };
 }

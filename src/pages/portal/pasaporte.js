@@ -27,6 +27,7 @@ import {
   Check
 } from 'lucide-react';
 import PortalLayout, { usePortal } from '@/components/portal/PortalLayout';
+import { showErrorToast } from '@/utils/toast';
 import {
   PASSPORT_MONTHS,
   PASSPORT_QUARTERS,
@@ -269,10 +270,10 @@ function PasaporteContent() {
         setModalState({ isOpen: false, title: '', options: [], currentSelection: null, tipo: '', periodo: '' });
         await loadPassport();
       } else {
-        alert(json.error || 'Error al guardar recompensa');
+        showErrorToast(json.error || 'Error al guardar recompensa');
       }
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setSavingReward(false);
     }

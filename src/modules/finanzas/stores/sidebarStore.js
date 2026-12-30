@@ -61,8 +61,7 @@ const useSidebarStore = create(
           if (!currentExpanded.catalogos) {
             get().expandSection('catalogos');
           }
-        } else if (pathname.includes('/integracion/clientes') ||
-                   pathname.includes('/integracion/sucursales')) {
+        } else if (pathname.includes('/integracion/clientes')) {
           if (!currentExpanded.integracion) {
             get().expandSection('integracion');
           }

@@ -9,8 +9,6 @@ import { useToast } from "@finanzas/components/ui/Toast";
 import { transactionService } from "@finanzas/lib/services/transactionService";
 import { conceptService } from "@finanzas/lib/services/conceptService";
 import { providerService } from "@finanzas/lib/services/providerService";
-import { sucursalService } from "@finanzas/lib/services/sucursalService";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
 import Link from "next/link";
 import { 
   PlusIcon,
@@ -31,7 +29,6 @@ const SolicitudesPago = () => {
   const [transactions, setTransactions] = useState([]);
   const [concepts, setConcepts] = useState([]);
   const [providers, setProviders] = useState([]);
-  const [sucursales, setSucursales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -40,21 +37,10 @@ const SolicitudesPago = () => {
   const [itemsPerPage] = useState(20);
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState({
-    sucursalId: "",
     providerId: ""
   });
   const [initialized, setInitialized] = useState(false);
   const toast = useToast();
-  const { selectedSucursal, getSelectedSucursalData } = useSucursalStore();
-
-  // Sincronizar sucursal seleccionada del store con los filtros locales
-  useEffect(() => {
-    if (selectedSucursal !== GLOBAL_SUCURSAL_ID) {
-      setFilters(prev => ({ ...prev, sucursalId: selectedSucursal }));
-    } else {
-      setFilters(prev => ({ ...prev, sucursalId: "" }));
-    }
-  }, [selectedSucursal]);
 
   // Check permissions based on user role
   const canManageTransactions = checkPermission("canManageTransactions");
@@ -63,10 +49,9 @@ const SolicitudesPago = () => {
   // Initialize filters from URL
   useEffect(() => {
     if (router.isReady && !initialized) {
-      const { search, sucursalId, providerId } = router.query;
+      const { search, providerId } = router.query;
       if (search) setSearchTerm(search);
       setFilters({
-        sucursalId: sucursalId || "",
         providerId: providerId || ""
       });
       setInitialized(true);
@@ -77,7 +62,6 @@ const SolicitudesPago = () => {
   const updateURL = useCallback((newSearch, newFilters) => {
     const query = {};
     if (newSearch) query.search = newSearch;
-    if (newFilters.sucursalId) query.sucursalId = newFilters.sucursalId;
     if (newFilters.providerId) query.providerId = newFilters.providerId;
     
     router.replace(
@@ -86,19 +70,6 @@ const SolicitudesPago = () => {
       { shallow: true }
     );
   }, [router]);
-
-  // Load sucursales for filters
-  useEffect(() => {
-    const loadFilterData = async () => {
-      try {
-        const sucursalesData = await sucursalService.getAll();
-        setSucursales(sucursalesData || []);
-      } catch (error) {
-        console.error("Error loading filter data:", error);
-      }
-    };
-    loadFilterData();
-  }, []);
 
   const loadTransactions = useCallback(async () => {
     try {
@@ -113,7 +84,6 @@ const SolicitudesPago = () => {
         limit: 1000, // Aumentamos el límite para traer más datos y paginar en el frontend
         startDate: startOfMonth,
         endDate: endOfMonth,
-        ...(filters.sucursalId && { sucursalId: filters.sucursalId }),
         ...(filters.providerId && { providerId: filters.providerId })
       };
 
@@ -209,11 +179,6 @@ const SolicitudesPago = () => {
     return provider ? provider.name : "N/A";
   };
 
-  const getSucursalName = (sucursalId) => {
-    const sucursal = sucursales.find((s) => s.id === sucursalId);
-    return sucursal ? sucursal.name : null;
-  };
-
   const handleFilterChange = (filterName, value) => {
     const newFilters = { ...filters, [filterName]: value };
     setFilters(newFilters);
@@ -222,13 +187,13 @@ const SolicitudesPago = () => {
   };
 
   const clearFilters = () => {
-    setFilters({ sucursalId: "", providerId: "" });
+    setFilters({ providerId: "" });
     setSearchTerm("");
     setCurrentPage(1);
-    updateURL("", { sucursalId: "", providerId: "" });
+    updateURL("", { providerId: "" });
   };
 
-  const hasActiveFilters = filters.sucursalId || filters.providerId || searchTerm;
+  const hasActiveFilters = filters.providerId || searchTerm;
 
   const getInitialExpenseBadge = (transaction) => {
     if (transaction.isInitialExpense) {
@@ -333,13 +298,11 @@ const SolicitudesPago = () => {
       const providerName = getProviderName(transaction.providerId, transaction).toLowerCase();
       const amountStr = (transaction.amount ?? "").toString();
       const statusStr = (transaction.status ?? "").toString().toLowerCase();
-      const sucursalName = (getSucursalName(transaction.sucursalId) || "").toLowerCase();
       return (
         conceptName.includes(query) ||
         providerName.includes(query) ||
         amountStr.includes(query) ||
-        statusStr.includes(query) ||
-        sucursalName.includes(query)
+        statusStr.includes(query)
       );
     }
     return true;
@@ -390,11 +353,6 @@ const SolicitudesPago = () => {
                     <h1 className="text-2xl font-bold text-gray-900">
                       Gastos - {currentMonthName}
                     </h1>
-                    {selectedSucursal !== GLOBAL_SUCURSAL_ID && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-600 text-white shadow-sm">
-                        🏢 {getSelectedSucursalData().name}
-                      </span>
-                    )}
                     <AdvancedDateSelector
                       currentDate={currentDate}
                       onDateChange={handleDateChange}
@@ -403,9 +361,7 @@ const SolicitudesPago = () => {
                     />
                   </div>
                   <p className="text-gray-600 mt-1">
-                    {selectedSucursal !== GLOBAL_SUCURSAL_ID
-                      ? `Gastos de la sede ${getSelectedSucursalData().name}`
-                      : "Gestiona y realiza seguimiento de todos los gastos de la organización (global)"}
+                    Gestiona y realiza seguimiento de todos los gastos de la organización
                   </p>
                   <div className="flex items-center mt-2 text-sm text-gray-500">
                     <ClipboardIcon className="h-4 w-4 mr-1" />
@@ -455,25 +411,7 @@ const SolicitudesPago = () => {
               
               {showFilters && (
                 <div className="px-4 py-4 border-t border-gray-200 bg-gray-50">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Sucursal
-                      </label>
-                      <select
-                        value={filters.sucursalId}
-                        onChange={(e) => handleFilterChange('sucursalId', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-red-500 focus:border-red-500 text-sm"
-                      >
-                        <option value="">Todas las sucursales</option>
-                        {sucursales.map((sucursal) => (
-                          <option key={sucursal.id} value={sucursal.id}>
-                            {sucursal.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
                         Proveedor

@@ -1,25 +1,29 @@
-// src/pages/api/admin/pasaporte/[userId]/foto.js
-import { updatePassportPhotos } from '@/lib/firebase/passportService';
-import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { adminDb } from '../../../../../core/firebase/admin.js';
+import { PASSPORT_DEFAULT_YEAR } from '../../../../../../lib/domain/passportConstants.js';
+import { requirePermission } from '../../../../../../lib/server/requirePermission.js';
+import { isSafeDocId } from '../../../../../../lib/server/inputValidation.js';
+import { updatePassportPhotosAdmin } from '../../../../../../lib/server/passportAdminService.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../../../lib/server/memberLookupAdmin.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createAdminPasaporteFotoHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  const { userId } = req.query;
-  if (!userId) {
-    return res.status(400).json({ error: 'ID de usuario requerido' });
-  }
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Método no permitido' });
+    }
 
-  try {
+    const actor = await checkPermission(req, res, 'clientes.passport.manage');
+    if (!actor) return;
+
+    const { userId } = req.query || {};
+    if (!isSafeDocId(userId)) {
+      return res.status(400).json({ error: 'ID de usuario inválido o requerido' });
+    }
+
     const {
       frenteUrl,
       ladoUrl,
@@ -33,27 +37,35 @@ export default async function handler(req, res) {
       fotosCierre,
       fotoFinUrl,
       fechaFin,
-      year = PASSPORT_DEFAULT_YEAR
+      year = PASSPORT_DEFAULT_YEAR,
     } = req.body || {};
 
-    const result = await updatePassportPhotos(userId, Number(year), {
-      frenteUrl,
-      ladoUrl,
-      espaldaUrl,
-      fotosPostura,
-      fotoInicioUrl,
-      fechaInicio,
-      cierreFrenteUrl,
-      cierreLadoUrl,
-      cierreEspaldaUrl,
-      fotosCierre,
-      fotoFinUrl,
-      fechaFin
-    });
+    try {
+      const result = await updatePassportPhotosAdmin(
+        userId.trim(),
+        year,
+        {
+          frenteUrl,
+          ladoUrl,
+          espaldaUrl,
+          fotosPostura,
+          fotoInicioUrl,
+          fechaInicio,
+          cierreFrenteUrl,
+          cierreLadoUrl,
+          cierreEspaldaUrl,
+          fotosCierre,
+          fotoFinUrl,
+          fechaFin,
+        },
+        dbSvc
+      );
 
-    return res.status(200).json(result);
-  } catch (error) {
-    console.error('Error al actualizar fotos de pasaporte:', error);
-    return res.status(400).json({ error: error.message || 'Error al actualizar fotos' });
-  }
+      return res.status(200).json(result);
+    } catch (error) {
+      return handleApiError(res, error, 'Error al actualizar fotos de pasaporte', 'Error al actualizar fotos');
+    }
+  };
 }
+
+export default createAdminPasaporteFotoHandler();

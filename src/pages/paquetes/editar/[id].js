@@ -5,13 +5,13 @@ import Image from 'next/image';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSave, faUpload, faPlus, faTimes, faBox, faMapMarkerAlt } from '@fortawesome/free-solid-svg-icons';
 import Layout from '../../../components/layout/Layout';
-import useSucursalStore from '../../../store/sucursalStore';
 
 import {
   getPackageById,
   updatePackage,
   uploadPackageImage
 } from '../../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../../utils/dialogs';
 
 function EditarPaquetePage() {
   const router = useRouter();
@@ -24,8 +24,6 @@ function EditarPaquetePage() {
   const [newDiscount, setNewDiscount] = useState({ name: '', percentage: '' });
   const [message, setMessage] = useState({ type: '', text: '' });
   const [packageNotFound, setPackageNotFound] = useState(false);
-  const [showSucursalesDropdown, setShowSucursalesDropdown] = useState(false);
-  const sucursales = useSucursalStore((state) => state.sucursales);
 
   const {
     register,
@@ -37,26 +35,6 @@ function EditarPaquetePage() {
   } = useForm();
 
   const watchedPrice = watch('price');
-  const watchedSucursales = watch('sucursales');
-
-  const toggleSucursal = (sucursalId) => {
-    const currentSucursales = watchedSucursales || [];
-    const isSelected = currentSucursales.includes(sucursalId);
-
-    if (isSelected) {
-      setValue('sucursales', currentSucursales.filter(id => id !== sucursalId));
-    } else {
-      setValue('sucursales', [...currentSucursales, sucursalId]);
-    }
-  };
-
-  const getSucursalesText = () => {
-    const currentSucursales = watchedSucursales || [];
-    const selectedList = sucursales.filter(s => currentSucursales.includes(s.id));
-    if (selectedList.length === 0) return 'Todas las sucursales (Global)';
-    if (selectedList.length === 1) return selectedList[0].name;
-    return `${selectedList.length} sucursales seleccionadas`;
-  };
 
   const loadPackageData = useCallback(async () => {
     if (!id) return;
@@ -77,8 +55,7 @@ function EditarPaquetePage() {
           price: pkg.price,
           sessions: pkg.sessions || 1,
           validityDays: pkg.validityDays || '',
-          imageUrl: pkg.imageUrl || '',
-          sucursales: pkg.sucursales || []
+          imageUrl: pkg.imageUrl || ''
         });
 
         setDiscounts(pkg.discounts || []);
@@ -155,7 +132,13 @@ function EditarPaquetePage() {
   };
 
   const onSubmit = async (data) => {
-    if (!window.confirm('¿Estás seguro de que quieres actualizar este paquete?')) {
+    const confirmed = await confirmDialog({
+      title: '¿Actualizar paquete?',
+      description: '¿Estás seguro de que quieres actualizar este paquete?',
+      confirmText: 'Actualizar',
+      variant: 'default',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -166,8 +149,7 @@ function EditarPaquetePage() {
         price: parseFloat(data.price),
         sessions: parseInt(data.sessions, 10),
         validityDays: data.validityDays ? parseInt(data.validityDays, 10) : null,
-        discounts,
-        sucursales: data.sucursales || []
+        discounts
       };
 
       const result = await updatePackage(id, packageData);
@@ -188,8 +170,15 @@ function EditarPaquetePage() {
     }
   };
 
-  const handleCancel = () => {
-    if (window.confirm('¿Estás seguro de que quieres cancelar? Se perderán los cambios no guardados.')) {
+  const handleCancel = async () => {
+    const confirmed = await confirmDialog({
+      title: '¿Cancelar edición?',
+      description: 'Se perderán los cambios no guardados.',
+      confirmText: 'Sí, cancelar',
+      cancelText: 'Seguir editando',
+      variant: 'warning',
+    });
+    if (confirmed) {
       router.push('/paquetes');
     }
   };
@@ -473,68 +462,6 @@ function EditarPaquetePage() {
                           )}
                           <p className="text-xs text-gray-500 mt-1">
                             Si no se especifica, el plan no tendrá fecha de expiración
-                          </p>
-                        </div>
-
-                        {/* Sucursales */}
-                        <div>
-                          <label className="block text-sm font-medium text-slate-700 mb-2">
-                            Disponibilidad por Sucursal
-                          </label>
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={() => setShowSucursalesDropdown(!showSucursalesDropdown)}
-                              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 text-left flex items-center justify-between bg-white hover:bg-gray-50 transition-colors"
-                            >
-                              <span className="flex items-center gap-2 text-gray-700 truncate">
-                                <FontAwesomeIcon icon={faMapMarkerAlt} className="text-cyan-600 flex-shrink-0" />
-                                <span className="truncate">{getSucursalesText()}</span>
-                              </span>
-                              <svg
-                                className={`w-5 h-5 text-gray-400 transition-transform flex-shrink-0 ${showSucursalesDropdown ? 'transform rotate-180' : ''}`}
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                              >
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                              </svg>
-                            </button>
-
-                            {showSucursalesDropdown && (
-                              <>
-                                <div
-                                  className="fixed inset-0 z-10"
-                                  onClick={() => setShowSucursalesDropdown(false)}
-                                />
-                                <div className="absolute z-20 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-auto">
-                                  <div className="py-1">
-                                    {sucursales.map((sucursal) => {
-                                      const isSelected = (watchedSucursales || []).includes(sucursal.id);
-                                      return (
-                                        <label
-                                          key={sucursal.id}
-                                          className="flex items-center px-4 py-3 hover:bg-cyan-50 cursor-pointer transition-colors border-b border-gray-100 last:border-0"
-                                        >
-                                          <input
-                                            type="checkbox"
-                                            checked={isSelected}
-                                            onChange={() => toggleSucursal(sucursal.id)}
-                                            className="w-4 h-4 text-cyan-600 border-gray-300 rounded focus:ring-cyan-500"
-                                          />
-                                          <span className="ml-3 text-sm text-gray-700">
-                                            {sucursal.name}
-                                          </span>
-                                        </label>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                          <p className="text-xs text-gray-500 mt-2">
-                            Si no seleccionas ninguna, estará disponible en todas (Global).
                           </p>
                         </div>
                       </div>

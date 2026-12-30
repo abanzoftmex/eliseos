@@ -1,41 +1,53 @@
 import crypto from 'node:crypto';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { db } from '../../../../lib/firebase';
-import { getSessionFromRequest } from '../../../../lib/portalAuth';
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requirePortalSession } from '../../../../lib/portalAuth.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createPortalMiQrHandler(deps = {}) {
+  const getDb = () => deps.adminDb || adminDb;
+  const requireSession = deps.requirePortalSession || requirePortalSession;
 
-  try {
-    const session = await getSessionFromRequest(req);
-    if (!session?.userId) {
-      return res.status(401).json({ error: 'Sesión no válida' });
+  return async function handler(req, res) {
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    // Determinar colección del usuario
-    const clienteRef  = doc(db, 'clientes', session.userId);
-    const clienteSnap = await getDoc(clienteRef);
-    const userRef     = clienteSnap.exists() ? clienteRef : doc(db, 'atletas', session.userId);
-    const userSnap    = clienteSnap.exists() ? clienteSnap : await getDoc(userRef);
-
-    if (!userSnap.exists()) {
-      return res.status(404).json({ error: 'Usuario no encontrado' });
+    const dbSvc = getDb();
+    if (!dbSvc) {
+      return res.status(500).json({ error: 'Servicio de base de datos no disponible' });
     }
 
-    const userData = userSnap.data();
-    let qrToken = userData.qrToken || null;
+    const session = await requireSession(req, res, dbSvc);
+    if (!session) return;
 
-    // Si no tiene token, generar y guardar
-    if (!qrToken) {
-      qrToken = crypto.randomUUID();
-      await updateDoc(userRef, { qrToken });
+    try {
+      const userCollection = session.collectionName === 'atletas' ? 'atletas' : 'clientes';
+      const userRef = dbSvc.collection(userCollection).doc(session.userId);
+
+      // Transacción atómica para evitar generar dos qrToken distintos ante peticiones concurrentes
+      const txResult = await dbSvc.runTransaction(async (tx) => {
+        const snap = await tx.get(userRef);
+        if (!snap.exists) {
+          return { found: false, qrToken: null };
+        }
+        const data = snap.data() || {};
+        if (data.qrToken && typeof data.qrToken === 'string') {
+          return { found: true, qrToken: data.qrToken };
+        }
+        const newToken = crypto.randomUUID();
+        tx.update(userRef, { qrToken: newToken });
+        return { found: true, qrToken: newToken };
+      });
+
+      if (!txResult.found) {
+        return res.status(404).json({ error: 'Usuario no encontrado' });
+      }
+
+      return res.status(200).json({ ok: true, qrToken: txResult.qrToken });
+    } catch (error) {
+      console.error('Error en mi-qr:', error?.message);
+      return res.status(500).json({ error: 'Error al obtener el QR' });
     }
-
-    return res.status(200).json({ ok: true, qrToken });
-  } catch (error) {
-    console.error('Error en mi-qr:', error);
-    return res.status(500).json({ error: 'Error al obtener el QR' });
-  }
+  };
 }
+
+export default createPortalMiQrHandler();

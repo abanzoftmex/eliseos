@@ -21,7 +21,8 @@ import {
   Loader2,
   Sparkles,
 } from 'lucide-react';
-import PortalLayout from '@/components/portal/PortalLayout';
+import PortalLayout, { usePortal } from '@/components/portal/PortalLayout';
+import { showErrorToast } from '@/utils/toast';
 
 function formatMoney(n) {
   return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n || 0);
@@ -39,7 +40,10 @@ function PlanCard({ plan }) {
 
   let bgClass = 'bg-emerald-50 border-emerald-200';
   let textClass = 'text-emerald-700';
-  let labelText = `${plan.diasRestantes} días restantes`;
+  let labelText =
+    plan.diasRestantes === null || plan.diasRestantes === undefined
+      ? 'Sin vencimiento'
+      : `${plan.diasRestantes} ${plan.diasRestantes === 1 ? 'día restante' : 'días restantes'}`;
   let Icon = Zap;
 
   if (isExpired) {
@@ -95,6 +99,7 @@ function PlanCard({ plan }) {
 
 function AccountStatementContent() {
   const router = useRouter();
+  const portalData = usePortal();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -102,25 +107,40 @@ function AccountStatementContent() {
   const [paying, setPaying] = useState(null); // null | 'all' | itemId
 
   useEffect(() => {
+    if (!portalData?.user?.id) return;
+    let cancelled = false;
+
     async function load() {
       try {
-        // Red de seguridad sin webhook: aplica pagos de Stripe que hayan quedado
-        // sin marcar (p. ej. si el cliente cerró la pestaña antes de volver).
-        // No bloquea la vista si falla.
-        try { await fetch('/api/stripe/reconcile', { method: 'POST' }); } catch { /* no-op */ }
-
         const res = await fetch('/api/portal-usuarios/estado-de-cuenta');
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Error al cargar');
+        if (cancelled) return;
         setData(json);
+
+        // Solo reconciliar sesiones de Stripe si el usuario está autenticado Y Stripe está configurado
+        if (json.stripeConfigured) {
+          try {
+            const recRes = await fetch('/api/stripe/reconcile', { method: 'POST' });
+            const recJson = await recRes.json().catch(() => ({}));
+            if (!cancelled && recRes.ok && recJson.applied > 0) {
+              const refreshRes = await fetch('/api/portal-usuarios/estado-de-cuenta');
+              const refreshJson = await refreshRes.json();
+              if (!cancelled && refreshRes.ok) setData(refreshJson);
+            }
+          } catch {
+            // No bloqueante
+          }
+        }
       } catch (e) {
-        setError(e.message);
+        if (!cancelled) setError(e.message);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
-  }, []);
+    return () => { cancelled = true; };
+  }, [portalData?.user?.id]);
 
   async function handleStripeCheckout(mode, item) {
     const key = mode === 'all' ? 'all' : item.id;
@@ -136,10 +156,10 @@ function AccountStatementContent() {
         body: JSON.stringify(body),
       });
       const json = await res.json();
-      if (!res.ok) { alert(json.error || 'Error al iniciar el pago'); return; }
+      if (!res.ok) { showErrorToast(json.error || 'Error al iniciar el pago'); return; }
       window.location.href = json.url;
     } catch {
-      alert('Error de conexión');
+      showErrorToast('Error de conexión');
     } finally {
       setPaying(null);
     }
@@ -166,6 +186,14 @@ function AccountStatementContent() {
   const planes = data?.planes || [];
   const planesActivos = planes.filter((p) => p.statusVigencia !== 'expirado');
   const planesExpirados = planes.filter((p) => p.statusVigencia === 'expirado');
+  const stripeConfigured = Boolean(data?.stripeConfigured);
+  const countPending = data?.summary?.countPending || 0;
+  const countPlanesConSaldo = data?.summary?.countPlanesConSaldo || 0;
+
+  const summaryBreakdown = [
+    countPending > 0 ? `${countPending} cargo${countPending !== 1 ? 's' : ''} pendiente${countPending !== 1 ? 's' : ''}` : null,
+    countPlanesConSaldo > 0 ? `${countPlanesConSaldo} plan${countPlanesConSaldo !== 1 ? 'es' : ''} con saldo` : null,
+  ].filter(Boolean).join(' · ') || 'Sin saldos pendientes';
 
   return (
     <div className="max-w-5xl mx-auto space-y-10 pb-20">
@@ -193,18 +221,25 @@ function AccountStatementContent() {
             <p className="text-slate-400 font-black text-[10px] uppercase tracking-[0.2em] mb-1">Total por Pagar</p>
             <h3 className="text-5xl font-black text-red-500 tracking-tighter">{formatMoney(data?.summary?.totalPendiente)}</h3>
             <p className="text-slate-500 text-xs mt-4 font-medium flex items-center gap-2">
-              <AlertCircle size={14} /> {data?.summary?.countPending} cargo{data?.summary?.countPending !== 1 ? 's' : ''} sin reporte de pago
+              <AlertCircle size={14} /> {summaryBreakdown}
             </p>
             {data?.summary?.totalPendiente > 0 && (
-              <button
-                onClick={() => handleStripeCheckout('all')}
-                disabled={paying !== null}
-                className="mt-5 w-full flex items-center justify-center gap-2 py-3.5 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all shadow-lg shadow-[#635BFF]/30 disabled:opacity-60"
-              >
-                {paying === 'all'
-                  ? <><Loader2 size={14} className="animate-spin" /> Redirigiendo…</>
-                  : <><CreditCard size={14} /> Pagar todo con tarjeta</>}
-              </button>
+              stripeConfigured ? (
+                <button
+                  onClick={() => handleStripeCheckout('all')}
+                  disabled={paying !== null}
+                  className="mt-5 w-full flex items-center justify-center gap-2 py-3.5 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-2xl text-[11px] font-black uppercase tracking-widest transition-all shadow-lg shadow-[#635BFF]/30 disabled:opacity-60"
+                >
+                  {paying === 'all'
+                    ? <><Loader2 size={14} className="animate-spin" /> Redirigiendo…</>
+                    : <><CreditCard size={14} /> Pagar todo con tarjeta</>}
+                </button>
+              ) : (
+                <div className="mt-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium flex items-start gap-2.5">
+                  <CreditCard size={15} className="text-slate-400 shrink-0 mt-0.5" />
+                  <span>Pago en línea con tarjeta temporalmente no disponible. Puedes reportar tu comprobante de transferencia o depósito.</span>
+                </div>
+              )
             )}
           </div>
         </div>
@@ -298,17 +333,26 @@ function AccountStatementContent() {
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-3">
-                      <p className="text-2xl font-black text-science-950 tracking-tighter">{formatMoney(pay.price || pay.precio)}</p>
+                      <div className="text-right">
+                        <p className="text-2xl font-black text-science-950 tracking-tighter">{formatMoney(pay.saldoPendiente ?? pay.price ?? pay.precio)}</p>
+                        {Number(pay.totalValidado || 0) > 0 && (
+                          <p className="text-[10px] font-bold text-emerald-600 mt-0.5">
+                            Abonado {formatMoney(pay.totalValidado)} de {formatMoney(pay.montoOriginal)}
+                          </p>
+                        )}
+                      </div>
                       <div className="flex flex-wrap gap-2 justify-end">
-                        <button
-                          onClick={() => handleStripeCheckout('item', pay)}
-                          disabled={paying !== null}
-                          className="flex items-center gap-2 px-5 py-2.5 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shadow-md shadow-[#635BFF]/20 disabled:opacity-60"
-                        >
-                          {paying === pay.id
-                            ? <><Loader2 size={12} className="animate-spin" /> Espera…</>
-                            : <><CreditCard size={12} /> Pagar</>}
-                        </button>
+                        {stripeConfigured && (
+                          <button
+                            onClick={() => handleStripeCheckout('item', pay)}
+                            disabled={paying !== null}
+                            className="flex items-center gap-2 px-5 py-2.5 bg-[#635BFF] hover:bg-[#4F46E5] text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shadow-md shadow-[#635BFF]/20 disabled:opacity-60"
+                          >
+                            {paying === pay.id
+                              ? <><Loader2 size={12} className="animate-spin" /> Espera…</>
+                              : <><CreditCard size={12} /> Pagar</>}
+                          </button>
+                        )}
                         <Link
                           href={href}
                           className="flex items-center gap-2 px-5 py-2.5 bg-[#0f172a] text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-primary transition-all"

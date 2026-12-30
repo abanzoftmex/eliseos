@@ -1,16 +1,29 @@
-import { buildClearSessionCookie, closeSessionFromRequest } from '../../../../lib/portalAuth';
+import {
+  applyPortalNoStoreHeaders,
+  buildClearSessionCookie,
+  closeSessionFromRequest,
+} from '../../../../lib/portalAuth.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Metodo no permitido' });
-  }
+export function createPortalLogoutHandler(deps = {}) {
+  const closeFn = deps.closeSessionFromRequest || closeSessionFromRequest;
+  const dbOverride = deps.adminDb || null;
 
-  try {
-    await closeSessionFromRequest(req);
-    res.setHeader('Set-Cookie', buildClearSessionCookie());
-    return res.status(200).json({ success: true });
-  } catch (error) {
-    console.error('Error en logout portal usuarios:', error);
-    return res.status(500).json({ error: 'Error interno al cerrar sesion' });
-  }
+  return async function handler(req, res) {
+    applyPortalNoStoreHeaders(res);
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Metodo no permitido' });
+    }
+
+    try {
+      await closeFn(req, dbOverride);
+      res.setHeader('Set-Cookie', buildClearSessionCookie());
+      return res.status(200).json({ success: true });
+    } catch (error) {
+      console.error('Error en logout portal usuarios:', error?.message);
+      return res.status(500).json({ error: 'Error interno al cerrar sesion' });
+    }
+  };
 }
+
+export default createPortalLogoutHandler();

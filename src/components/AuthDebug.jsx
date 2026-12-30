@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import useAuthStore from '../store/authStore';
 import { User, Shield, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
+import { showSuccessToast } from '../utils/toast';
 
 export default function AuthDebug() {
   const { currentUser, userRole, isAuthenticated, getPermissions } = useAuthStore();
@@ -132,7 +133,7 @@ export default function AuthDebug() {
             <button
               onClick={() => {
                 navigator.clipboard.writeText(JSON.stringify(localStorageData, null, 2));
-                alert('Datos copiados al portapapeles');
+                showSuccessToast('Datos copiados al portapapeles');
               }}
               className="w-full px-3 py-2 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-xs font-medium"
             >

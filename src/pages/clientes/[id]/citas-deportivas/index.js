@@ -5,6 +5,7 @@ import { db } from '../../../../../lib/firebase';
 import FichaDeportivaForm from '@/components/forms/FichaDeportivaForm';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { descargarPDF, visualizarPDF } from '@/utils/pdfGenerator';
+import { showErrorToast, showWarningToast, showInfoToast } from '@/utils/toast';
 import { invalidateClientesCache } from '@/components/dashboard/ClientesContent';
 import {
   faArrowLeft,
@@ -1381,7 +1382,7 @@ const ConsultaAtletaCompletaPage = () => {
       }, 2000);
     } catch (error) {
       console.error('Error finalizando consulta:', error);
-      alert('Error al finalizar consulta');
+      showErrorToast('Error al finalizar consulta');
     } finally {
       setIsLoading(false);
     }
@@ -1393,7 +1394,7 @@ const ConsultaAtletaCompletaPage = () => {
   const handleShare = async () => {
     const shareableId = consultaId;
     if (!shareableId) {
-      alert('No hay una consulta para compartir. Guarda primero.');
+      showWarningToast('No hay una consulta para compartir. Guarda primero.');
       return;
     }
 
@@ -1421,16 +1422,7 @@ const ConsultaAtletaCompletaPage = () => {
       }
     } catch (error) {
       console.error('Error compartiendo:', error);
-      // Fallback a URL larga
-      const shareUrl = `${window.location.origin}/compartir/consulta/${shareableId}`;
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setSuccessMessage('Link copiado al portapapeles ✅');
-        setShowSuccess(true);
-        setTimeout(() => setShowSuccess(false), 3000);
-      } catch (err) {
-        alert(`Link de compartir:\n${shareUrl}`);
-      }
+      showWarningToast('No se pudo generar el enlace compartido seguro. Intenta nuevamente.');
     } finally {
       setIsSharing(false);
     }
@@ -1523,7 +1515,7 @@ const ConsultaAtletaCompletaPage = () => {
                           await visualizarPDF(consultaActual, cliente, 'atleta');
                         } catch (error) {
                           console.error('Error generando PDF:', error);
-                          alert('Error al generar el PDF');
+                          showErrorToast('Error al generar el PDF');
                         }
                       }}
                       className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white border-2 border-red-700 rounded-lg transition-colors shadow-sm hover:shadow-md"

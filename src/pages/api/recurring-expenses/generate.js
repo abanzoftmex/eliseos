@@ -1,42 +1,48 @@
-import { recurringExpenseService } from "@/modules/finanzas/services/recurringExpenseService";
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requireCronAuth } from '../../../../lib/server/cronAuth.js';
+import { applyNoStoreHeaders } from '../../../../lib/server/memberLookupAdmin.js';
+import { generatePendingRecurringTransactionsAdmin } from '../../../../lib/server/recurringExpensesAdminService.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ message: 'Method not allowed' });
-  }
+export function createRecurringExpensesGenerateHandler(deps = {}) {
+  const checkCronAuth = deps.requireCronAuth || requireCronAuth;
+  const dbSvc = deps.adminDb || adminDb;
+  const nowFn = deps.now || (() => new Date());
 
-  try {
-    // This would typically be called by a cron job or scheduled task
-    // For now, we'll allow manual triggering with proper authentication
-    
-    const { authorization } = req.headers;
-    
-    // Basic security check - in production, implement proper API key validation
-    if (!authorization || !authorization.startsWith('Bearer ')) {
-      return res.status(401).json({ message: 'Unauthorized' });
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
+
+    if (!checkCronAuth(req, res)) {
+      return;
     }
 
-    // First, run migration for existing expenses that don't have generatedMonths
-    await recurringExpenseService.migrateExistingExpenses();
-    
-    // Generate pending transactions for current month
-    const generatedTransactions = await recurringExpenseService.generatePendingTransactions({
-      uid: 'system', // System user for automated generation
-      email: 'system@santiago-fc.com'
-    });
+    try {
+      const { generatedTransactions, skippedCount, dateKey } =
+        await generatePendingRecurringTransactionsAdmin(
+          {
+            actor: {
+              uid: 'system-cron',
+              email: 'system@eliseos.internal',
+            },
+            now: nowFn(),
+          },
+          dbSvc
+        );
 
-    res.status(200).json({
-      success: true,
-      message: `Generated ${generatedTransactions.length} pending transactions`,
-      transactions: generatedTransactions
-    });
-
-  } catch (error) {
-    console.error('Error generating recurring transactions:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error generating recurring transactions',
-      error: error.message
-    });
-  }
+      return res.status(200).json({
+        success: true,
+        message: `Generated ${generatedTransactions.length} pending transactions`,
+        count: generatedTransactions.length,
+        skipped: skippedCount,
+        dateKey,
+      });
+    } catch (error) {
+      console.error('[cron/recurring-expenses] Error generating recurring transactions:', error?.message);
+      return res.status(500).json({
+        success: false,
+        error: 'Error al generar transacciones recurrentes',
+      });
+    }
+  };
 }
+
+export default createRecurringExpensesGenerateHandler();

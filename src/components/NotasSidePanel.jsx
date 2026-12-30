@@ -12,6 +12,7 @@ import {
 import { collection, query, where, orderBy, getDocs, addDoc, deleteDoc, updateDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { showSuccessToast, showErrorToast } from '../utils/toast';
+import { confirmDialog } from '../utils/dialogs';
 
 const NotasSidePanel = ({ isOpen, onClose, cliente }) => {
   const [notas, setNotas] = useState([]);
@@ -86,7 +87,13 @@ const NotasSidePanel = ({ isOpen, onClose, cliente }) => {
   };
 
   const handleDeleteNota = async (notaId) => {
-    if (!confirm('¿Estás seguro de eliminar esta nota?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar nota?',
+      description: '¿Estás seguro de eliminar esta nota?',
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     try {
       await deleteDoc(doc(db, 'notas', notaId));

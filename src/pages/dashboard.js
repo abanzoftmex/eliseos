@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import useAuthStore from '../store/authStore';
-import { hasPermission } from '../utils/permissionsUtils';
+import { getDashboardQueryGuards } from '../../lib/permissions/uiGuards';
 import { db } from '../../lib/firebase';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { 
@@ -22,7 +22,11 @@ import {
 
 function DashboardPage({ initialData }) {
   const router = useRouter();
-  const { userRole } = useAuthStore();
+  const { hasAccess, isAuthenticated, isMaster, permissions, hasHydrated } = useAuthStore();
+  const guards = useMemo(
+    () => getDashboardQueryGuards({ isAuthenticated, isMaster, permissions }),
+    [isAuthenticated, isMaster, permissions]
+  );
   const [totalClientes, setTotalClientes] = useState(initialData?.totalClientes || 0);
   const [patientsWithForms, setPatientsWithForms] = useState(initialData?.patientsWithForms || 0);
   const [totalProfessionals, setTotalProfessionals] = useState(initialData?.totalProfessionals || 0);
@@ -31,101 +35,149 @@ function DashboardPage({ initialData }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!hasHydrated) return;
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
     const fetchPatientData = async () => {
       try {
         setLoading(true);
 
-        const clientesRef = collection(db, 'clientes');
-        const allClientesSnapshot = await getDocs(clientesRef);
-        setTotalClientes(allClientesSnapshot.size);
-
-        const consultasRef = collection(db, 'consultas');
-        const completedQuery = query(consultasRef, where('status', '==', 'completed'));
-        const completedSnapshot = await getDocs(completedQuery);
-
-        const clientsWithConsultations = new Set();
-        completedSnapshot.forEach(doc => {
-          const data = doc.data();
-          if (data.clienteId) {
-            clientsWithConsultations.add(data.clienteId);
+        if (guards.canReadClientes) {
+          try {
+            const clientesRef = collection(db, 'clientes');
+            const allClientesSnapshot = await getDocs(clientesRef);
+            setTotalClientes(allClientesSnapshot.size);
+          } catch (error) {
+            console.error('Error fetching clientes count:', error);
+            setTotalClientes(0);
           }
-        });
-
-        setPatientsWithForms(clientsWithConsultations.size);
-
-        const directorioRef = collection(db, 'directorio');
-        const allProfessionalsSnapshot = await getDocs(directorioRef);
-        setTotalProfessionals(allProfessionalsSnapshot.size);
-
-        const clasesRef = collection(db, 'clases');
-        const allClassesSnapshot = await getDocs(clasesRef);
-        const allClasses = allClassesSnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }));
-
-        const getWeekStart = (date) => {
-          const d = new Date(date);
-          const day = d.getDay();
-          const diff = day === 0 ? -6 : -(day - 1);
-          const weekStart = new Date(d);
-          weekStart.setDate(d.getDate() + diff);
-          weekStart.setHours(0, 0, 0, 0);
-          return weekStart;
-        };
-
-        const now = new Date();
-        const startOfWeek = getWeekStart(now);
-
-        let weeklyCount = 0;
-        const diasSemanaMap = {
-          'domingo': 0, 'lunes': 1, 'martes': 2, 'miercoles': 3,
-          'jueves': 4, 'viernes': 5, 'sabado': 6
-        };
-
-        for (let i = 0; i < 7; i++) {
-          const day = new Date(startOfWeek);
-          day.setDate(startOfWeek.getDate() + i);
-          const dayOfWeek = day.getDay();
-          const currentDayString = day.toISOString().split('T')[0];
-
-          allClasses.forEach(clase => {
-            if (clase.diasSemana && clase.diasSemana.length > 0) {
-              const hasThisDay = clase.diasSemana.some(dia => diasSemanaMap[dia.toLowerCase()] === dayOfWeek);
-              if (hasThisDay) weeklyCount++;
-            }
-            if (clase.fechaEspecifica && clase.fechaEspecifica.split('T')[0] === currentDayString) weeklyCount++;
-          });
+        } else {
+          setTotalClientes(0);
         }
-        setWeeklyActivities(weeklyCount);
 
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        if (guards.canReadClinical) {
+          try {
+            const consultasRef = collection(db, 'consultas');
+            const completedQuery = query(consultasRef, where('status', '==', 'completed'));
+            const completedSnapshot = await getDocs(completedQuery);
 
-        let monthlyCount = 0;
-        for (let date = new Date(startOfMonth); date <= endOfMonth; date.setDate(date.getDate() + 1)) {
-          const dayOfWeek = date.getDay();
-          const currentDayString = date.toISOString().split('T')[0];
+            const clientsWithConsultations = new Set();
+            completedSnapshot.forEach(doc => {
+              const data = doc.data();
+              if (data.clienteId) {
+                clientsWithConsultations.add(data.clienteId);
+              }
+            });
 
-          allClasses.forEach(clase => {
-            if (clase.diasSemana && clase.diasSemana.length > 0) {
-              const hasThisDay = clase.diasSemana.some(dia => diasSemanaMap[dia.toLowerCase()] === dayOfWeek);
-              if (hasThisDay) monthlyCount++;
-            }
-            if (clase.fechaEspecifica && clase.fechaEspecifica.split('T')[0] === currentDayString) monthlyCount++;
-          });
+            setPatientsWithForms(clientsWithConsultations.size);
+          } catch (error) {
+            console.error('Error fetching clinical consultations count:', error);
+            setPatientsWithForms(0);
+          }
+        } else {
+          setPatientsWithForms(0);
         }
-        setMonthlyActivities(monthlyCount);
 
-      } catch (error) {
-        console.error('Error fetching dashboard data:', error);
+        if (guards.canReadDirectorio) {
+          try {
+            const directorioRef = collection(db, 'directorio');
+            const allProfessionalsSnapshot = await getDocs(directorioRef);
+            setTotalProfessionals(allProfessionalsSnapshot.size);
+          } catch (error) {
+            console.error('Error fetching directorio count:', error);
+            setTotalProfessionals(0);
+          }
+        } else {
+          setTotalProfessionals(0);
+        }
+
+        if (guards.canReadClases) {
+          try {
+            const clasesRef = collection(db, 'clases');
+            const allClassesSnapshot = await getDocs(clasesRef);
+            const allClasses = allClassesSnapshot.docs.map(doc => ({
+              id: doc.id,
+              ...doc.data()
+            }));
+
+            const getWeekStart = (date) => {
+              const d = new Date(date);
+              const day = d.getDay();
+              const diff = day === 0 ? -6 : -(day - 1);
+              const weekStart = new Date(d);
+              weekStart.setDate(d.getDate() + diff);
+              weekStart.setHours(0, 0, 0, 0);
+              return weekStart;
+            };
+
+            const now = new Date();
+            const startOfWeek = getWeekStart(now);
+
+            let weeklyCount = 0;
+            const diasSemanaMap = {
+              'domingo': 0, 'lunes': 1, 'martes': 2, 'miercoles': 3,
+              'jueves': 4, 'viernes': 5, 'sabado': 6
+            };
+
+            for (let i = 0; i < 7; i++) {
+              const day = new Date(startOfWeek);
+              day.setDate(startOfWeek.getDate() + i);
+              const dayOfWeek = day.getDay();
+              const currentDayString = day.toISOString().split('T')[0];
+
+              allClasses.forEach(clase => {
+                if (clase.diasSemana && clase.diasSemana.length > 0) {
+                  const hasThisDay = clase.diasSemana.some(dia => diasSemanaMap[dia.toLowerCase()] === dayOfWeek);
+                  if (hasThisDay) weeklyCount++;
+                }
+                if (clase.fechaEspecifica && clase.fechaEspecifica.split('T')[0] === currentDayString) weeklyCount++;
+              });
+            }
+            setWeeklyActivities(weeklyCount);
+
+            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+            const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+
+            let monthlyCount = 0;
+            for (let date = new Date(startOfMonth); date <= endOfMonth; date.setDate(date.getDate() + 1)) {
+              const dayOfWeek = date.getDay();
+              const currentDayString = date.toISOString().split('T')[0];
+
+              allClasses.forEach(clase => {
+                if (clase.diasSemana && clase.diasSemana.length > 0) {
+                  const hasThisDay = clase.diasSemana.some(dia => diasSemanaMap[dia.toLowerCase()] === dayOfWeek);
+                  if (hasThisDay) monthlyCount++;
+                }
+                if (clase.fechaEspecifica && clase.fechaEspecifica.split('T')[0] === currentDayString) monthlyCount++;
+              });
+            }
+            setMonthlyActivities(monthlyCount);
+          } catch (error) {
+            console.error('Error fetching clases stats:', error);
+            setWeeklyActivities(0);
+            setMonthlyActivities(0);
+          }
+        } else {
+          setWeeklyActivities(0);
+          setMonthlyActivities(0);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     fetchPatientData();
-  }, []);
+  }, [
+    hasHydrated,
+    isAuthenticated,
+    guards.canReadClientes,
+    guards.canReadClinical,
+    guards.canReadDirectorio,
+    guards.canReadClases,
+  ]);
 
   const statistics = [
     {
@@ -146,7 +198,7 @@ function DashboardPage({ initialData }) {
       bgColor: 'bg-[#f4f8f8]',
       borderColor: 'border-[#e8f2f2]',
       href: '/clientes',
-      permission: 'clientes'
+      permission: 'clientes.clinical.view'
     },
     {
       title: 'Personal Interno',
@@ -195,8 +247,8 @@ function DashboardPage({ initialData }) {
     }
   ];
 
-  const visibleStatistics = statistics.filter(stat => hasPermission(userRole, stat.permission));
-  const visibleQuickActions = quickActions.filter(action => hasPermission(userRole, action.permission));
+  const visibleStatistics = statistics.filter(stat => hasAccess(stat.permission));
+  const visibleQuickActions = quickActions.filter(action => hasAccess(action.permission));
 
   return (
     <div className="max-w-7xl mx-auto space-y-10">
@@ -319,6 +371,12 @@ function DashboardPage({ initialData }) {
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { unauthorizedDestination: '/login' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Panel de Control",

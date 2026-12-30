@@ -1,42 +1,30 @@
-import { 
-  removeUserFromClass
-} from '../../../../../../lib/firebase/classesService';
+import { adminDb } from '../../../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../../../lib/server/requirePermission.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../../../lib/server/memberLookupAdmin.js';
+import { removeParticipantFromClassAdmin } from '../../../../../../lib/server/classesAdminService.js';
 
-export default async function handler(req, res) {
-  // Solo permitir métodos DELETE
-  if (req.method !== 'DELETE') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createClaseUsuarioDeleteHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  try {
-    const { id: classId, assignmentId } = req.query;
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-    if (!classId || !assignmentId) {
-      return res.status(400).json({ error: 'ID de clase y ID de asignación requeridos' });
+    if (req.method !== 'DELETE') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    console.log('Eliminando usuario de clase:', { classId, assignmentId });
+    const actor = await checkPermission(req, res, 'clases.enrollments.manage');
+    if (!actor) return;
 
-    const result = await removeUserFromClass(classId, assignmentId);
-    
-    if (result.success) {
-      res.status(200).json({
-        success: true,
-        message: result.message
-      });
-    } else {
-      res.status(404).json({
-        success: false,
-        error: result.error
-      });
+    try {
+      const { id: classId, assignmentId } = req.query || {};
+      const result = await removeParticipantFromClassAdmin(classId, assignmentId, dbSvc);
+      return res.status(200).json(result);
+    } catch (error) {
+      return handleApiError(res, error, 'Error in DELETE /api/clases/[id]/usuarios/[assignmentId]');
     }
-
-  } catch (error) {
-    console.error('Error deleting user from class:', error);
-    res.status(500).json({ 
-      success: false,
-      error: 'Error interno del servidor',
-      details: error.message 
-    });
-  }
+  };
 }
+
+export default createClaseUsuarioDeleteHandler();

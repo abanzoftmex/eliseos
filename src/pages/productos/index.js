@@ -6,7 +6,6 @@ import { CurrencyDollarIcon } from '@heroicons/react/24/solid';
 
 import ViewToggle from '../../components/common/ViewToggle';
 import useViewStore from '../../store/viewStore';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 import {
   getProductos,
   deleteProducto,
@@ -14,11 +13,11 @@ import {
   getAllProductosInventario,
   formatPrice
 } from '../../../lib/firebase/productosService';
+import { confirmDialog } from '../../utils/dialogs';
 
 function ProductosPage() {
   const router = useRouter();
   const { viewMode } = useViewStore();
-  const selectedSucursal = useSucursalStore(state => state.selectedSucursal);
   const [productos, setProductos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -150,12 +149,7 @@ function ProductosPage() {
     const matchesSearch = producto.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       producto.description?.toLowerCase().includes(searchTerm.toLowerCase());
 
-    // Filtrado por sucursal
-    const matchesSucursal = selectedSucursal === ALL_SUCURSALES_ID ||
-      (!producto.sucursales || producto.sucursales.length === 0) ||
-      producto.sucursales.includes(selectedSucursal);
-
-    return matchesSearch && matchesSucursal;
+    return matchesSearch;
   });
 
   // Paginación
@@ -402,12 +396,18 @@ function ProductosPage() {
                           {/* Eliminar */}
                           <div className="relative group">
                             <button
-                              onClick={() => {
+                              onClick={async () => {
                                 const usersCount = assignedCounts[producto.id]?.total || 0;
                                 const confirmMessage = usersCount > 0
                                   ? `¿Estás seguro de eliminar el producto "${producto.name}"?\n\nEste producto está asignado a ${usersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
                                   : `¿Estás seguro de eliminar el producto "${producto.name}"?\n\nEsta acción no se puede deshacer.`;
-                                if (window.confirm(confirmMessage)) {
+                                const confirmed = await confirmDialog({
+                                  title: '¿Eliminar producto?',
+                                  description: confirmMessage,
+                                  confirmText: 'Eliminar',
+                                  variant: 'destructive',
+                                });
+                                if (confirmed) {
                                   handleDeleteProducto(producto.id);
                                 }
                               }}
@@ -534,12 +534,18 @@ function ProductosPage() {
                               </div>
                               <div className="relative group">
                                 <button
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const usersCount = assignedCounts[producto.id]?.total || 0;
                                     const confirmMessage = usersCount > 0
                                       ? `¿Estás seguro de eliminar el producto "${producto.name}"?\n\nEste producto está asignado a ${usersCount} usuario(s) y será removido de todos ellos.\n\nEsta acción no se puede deshacer.`
                                       : `¿Estás seguro de eliminar el producto "${producto.name}"?\n\nEsta acción no se puede deshacer.`;
-                                    if (window.confirm(confirmMessage)) {
+                                    const confirmed = await confirmDialog({
+                                      title: '¿Eliminar producto?',
+                                      description: confirmMessage,
+                                      confirmText: 'Eliminar',
+                                      variant: 'destructive',
+                                    });
+                                    if (confirmed) {
                                       handleDeleteProducto(producto.id);
                                     }
                                   }}
@@ -707,6 +713,12 @@ function ProductosPage() {
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'productos.view' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Gestión de Productos Únicos - Elíseos Box & Fitness",
@@ -716,7 +728,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico'],
+      requiredPermission: 'productos.view',
       activeSection: "productos"
     }
   };

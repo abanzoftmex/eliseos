@@ -1,61 +1,85 @@
-import { validarCargoAbono } from '../../../../../lib/firebase/cargosService';
-import { createIngresoInScienceChago, generateTransactionExternalId } from '../../../../../lib/scienceChago';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../../../../lib/firebase';
+import { adminDb } from '../../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../../lib/server/requirePermission.js';
+import { isSafeDocId, sanitizeString } from '../../../../../lib/server/inputValidation.js';
+import {
+  ALLOWED_USER_TYPES,
+  applyNoStoreHeaders,
+  handleApiError,
+} from '../../../../../lib/server/memberLookupAdmin.js';
+import { validateOrRejectCargoAbonoAdmin } from '../../../../../lib/server/abonosAdminService.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+const ALLOWED_ACTIONS = new Set(['validate', 'reject']);
 
-  const { userId, userType, cargoId, abonoId, action, reason } = req.body;
+export function createValidarCargoAbonoHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
+  const customValidateFn = deps.validarCargoAbono || null;
 
-  if (!userId || !userType || !cargoId || !abonoId || !action) {
-    return res.status(400).json({ error: 'Faltan campos obligatorios: userId, userType, cargoId, abonoId, action' });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  if (!['validate', 'reject'].includes(action)) {
-    return res.status(400).json({ error: 'Acción no válida. Usa: validate | reject' });
-  }
-
-  try {
-    const result = await validarCargoAbono(userId, userType, cargoId, abonoId, action, reason);
-
-    if (!result.success) {
-      return res.status(500).json({ error: result.error || 'Error al procesar el abono' });
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    // Si el cargo quedó totalmente pagado, sincronizar con Science Chago
-    if (action === 'validate' && result.isPaid) {
-      try {
-        const userCollection = userType === 'atleta' ? 'atletas' : 'clientes';
-        const cargoRef = doc(db, userCollection, userId, 'cargos', cargoId);
-        const cargoSnap = await getDoc(cargoRef);
+    const actor = await checkPermission(req, res, 'finanzas.abonos.validate');
+    if (!actor) return;
 
-        if (cargoSnap.exists()) {
-          const cargo = cargoSnap.data();
-          const now = new Date();
-          const transactionDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const { userId, userType, cargoId, abonoId, action, reason } = req.body || {};
 
-          await createIngresoInScienceChago({
-            externalId: generateTransactionExternalId(),
-            sucursalId: cargo.sucursalId || '',
-            clienteId: userId,
-            amount: Number(cargo.monto || 0),
-            date: transactionDate,
-            concepto: cargo.descripcion || 'Venta POS - Pago diferido',
-            description: `Pago confirmado de cargo POS - ${cargo.descripcion || 'Venta tienda'}`,
-          });
-        }
-      } catch (syncError) {
-        // No bloquear el flujo principal si Science Chago falla
-        console.warn('Science Chago sync error for cargo payment:', syncError.message);
+    if (
+      !isSafeDocId(userId) ||
+      !isSafeDocId(cargoId) ||
+      !isSafeDocId(abonoId) ||
+      typeof userType !== 'string' ||
+      typeof action !== 'string'
+    ) {
+      return res.status(400).json({
+        error: 'Faltan campos obligatorios o contienen identificadores inválidos: userId, userType, cargoId, abonoId, action',
+      });
+    }
+
+    if (!ALLOWED_USER_TYPES.has(userType.trim())) {
+      return res.status(400).json({ error: 'Tipo de usuario no válido. Usa: cliente | atleta' });
+    }
+
+    const cleanAction = action.trim();
+    if (!ALLOWED_ACTIONS.has(cleanAction)) {
+      return res.status(400).json({ error: 'Acción no válida. Usa: validate | reject' });
+    }
+
+    try {
+      const result = customValidateFn
+        ? await customValidateFn(
+            userId.trim(),
+            userType.trim(),
+            cargoId.trim(),
+            abonoId.trim(),
+            cleanAction,
+            sanitizeString(reason, 500)
+          )
+        : await validateOrRejectCargoAbonoAdmin(
+            {
+              userId: userId.trim(),
+              userType: userType.trim(),
+              cargoId: cargoId.trim(),
+              abonoId: abonoId.trim(),
+              action: cleanAction,
+              reason: sanitizeString(reason, 500),
+              actor,
+            },
+            dbSvc
+          );
+
+      if (!result?.success) {
+        return res.status(500).json({ error: result?.error || 'Error al procesar el abono' });
       }
-    }
 
-    return res.status(200).json(result);
-  } catch (error) {
-    console.error('Error in admin/cargos/validar-abono:', error);
-    return res.status(500).json({ error: error.message || 'Error interno' });
-  }
+      return res.status(200).json(result);
+    } catch (error) {
+      return handleApiError(res, error, 'Error in admin/cargos/validar-abono', 'Error al procesar el abono');
+    }
+  };
 }
+
+export default createValidarCargoAbonoHandler();

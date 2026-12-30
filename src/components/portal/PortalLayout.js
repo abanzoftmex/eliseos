@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -39,23 +39,42 @@ const BOTTOM_NAV = NAV.filter(i =>
   ['Dashboard', 'Mis Actividades', 'Historial', 'Mi QR', 'Edo. Cuenta'].includes(i.label)
 );
 
+const MOBILE_MENU_NAV = NAV.filter(
+  (i) => !BOTTOM_NAV.some((b) => b.href === i.href)
+);
+
 export default function PortalLayout({ children }) {
   const router = useRouter();
   const [loading, setLoading]           = useState(true);
   const [data, setData]                 = useState(null);
   const [showUserMenu, setShowUserMenu] = useState(false);
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const res = await fetch('/api/portal-usuarios/me');
-        if (!res.ok) { router.replace('/portal/login'); return; }
-        setData(await res.json());
-      } catch { router.replace('/portal/login'); }
-      finally  { setLoading(false); }
+  const loadPortalData = useCallback(async ({ silent = false } = {}) => {
+    try {
+      if (!silent) setLoading(true);
+      const res = await fetch('/api/portal-usuarios/me');
+      if (!res.ok) { router.replace('/portal/login'); return null; }
+      const json = await res.json();
+      setData(json);
+      return json;
+    } catch {
+      if (!silent) router.replace('/portal/login');
+      return null;
+    } finally {
+      if (!silent) setLoading(false);
     }
-    load();
   }, [router]);
+
+  useEffect(() => {
+    loadPortalData({ silent: false });
+  }, [loadPortalData]);
+
+  const refreshPortal = useCallback(() => loadPortalData({ silent: true }), [loadPortalData]);
+
+  const contextValue = useMemo(
+    () => (data ? { ...data, refreshPortal } : { refreshPortal }),
+    [data, refreshPortal]
+  );
 
   async function handleLogout() {
     try { await fetch('/api/portal-usuarios/logout', { method: 'POST' }); } catch {}
@@ -84,7 +103,7 @@ export default function PortalLayout({ children }) {
   }
 
   return (
-    <PortalContext.Provider value={data}>
+    <PortalContext.Provider value={contextValue}>
       <Head>
         <title>Portal | Elíseos Box & Fitness</title>
       </Head>
@@ -144,11 +163,12 @@ export default function PortalLayout({ children }) {
 
         {/* ── MOBILE TOP BAR ── */}
         <header className="lg:hidden glass border-b border-science-200/50 h-16 px-6 flex items-center justify-between sticky top-0 z-50">
-          <img src="/img/logo_dark.png" alt="Elíseos Box & Fitness" className="h-8" />
+          <img src="/img/logo_light.png" alt="Elíseos Box & Fitness" className="h-8" />
           
           <div className="relative">
             <button 
               onClick={() => setShowUserMenu(!showUserMenu)}
+              aria-label="Abrir menú de secciones"
               className="w-10 h-10 rounded-full bg-science-900 border-2 border-primary shadow-lg overflow-hidden flex items-center justify-center"
             >
               {user?.foto 
@@ -160,37 +180,34 @@ export default function PortalLayout({ children }) {
             {showUserMenu && (
               <>
                 <div className="fixed inset-0 bg-transparent" onClick={() => setShowUserMenu(false)} />
-                <div className="absolute right-0 mt-3 w-56 glass shadow-2xl rounded-2xl border border-science-200/50 p-2 animate-fade-in overflow-hidden">
-                  <div className="p-4 border-b border-science-100 mb-2">
-                    <p className="text-science-900 font-black text-sm">{user?.name || firstName}</p>
+                <div className="absolute right-0 mt-3 w-60 bg-white shadow-2xl rounded-2xl border border-science-200 p-2 animate-fade-in overflow-hidden z-50">
+                  <div className="p-3.5 border-b border-science-100 mb-1.5">
+                    <p className="text-science-900 font-black text-sm truncate">{user?.name || firstName}</p>
                     <p className="text-science-500 text-[10px] font-bold uppercase tracking-wider">{user?.type || 'Miembro'}</p>
                   </div>
-                  <Link 
-                    href="/portal/perfil" 
-                    className="flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-science-600 hover:bg-science-50 rounded-xl transition-all"
-                    onClick={() => setShowUserMenu(false)}
-                  >
-                    <UserIcon size={18} /> Mi Perfil
-                  </Link>
-                  <Link 
-                    href="/portal/clinica" 
-                    className="flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-science-600 hover:bg-science-50 rounded-xl transition-all"
-                    onClick={() => setShowUserMenu(false)}
-                  >
-                    <ClipboardList size={18} /> Mi Clínica
-                  </Link>
-                  <Link 
-                    href="/portal/estado-de-cuenta" 
-                    className="flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-science-600 hover:bg-science-50 rounded-xl transition-all"
-                    onClick={() => setShowUserMenu(false)}
-                  >
-                    <CircleDollarSign size={18} /> Estado de Cuenta
-                  </Link>
+                  {MOBILE_MENU_NAV.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = active === item.href;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`flex items-center gap-3 px-4 py-2.5 text-sm font-bold rounded-xl transition-all ${
+                          isActive
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-science-700 hover:bg-science-50'
+                        }`}
+                        onClick={() => setShowUserMenu(false)}
+                      >
+                        <Icon size={18} /> {item.label}
+                      </Link>
+                    );
+                  })}
                   <button 
                     onClick={handleLogout}
                     className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-red-500 hover:bg-red-50 rounded-xl transition-all border-t border-science-100 mt-1"
                   >
-                    <LogOut size={18} /> Salir
+                    <LogOut size={18} /> Cerrar Sesión
                   </button>
                 </div>
               </>

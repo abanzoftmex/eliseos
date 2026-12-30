@@ -17,10 +17,9 @@ export const dashboardService = {
   },
 
   // Get summary for a specific date range
-  async getMonthSummary(startDate, endDate, sucursalId = null) {
+  async getMonthSummary(startDate, endDate) {
     try {
-      const filters = sucursalId && sucursalId !== 'global' ? { sucursalId } : {};
-      const transactions = await transactionService.getByDateRange(startDate, endDate, filters);
+      const transactions = await transactionService.getByDateRange(startDate, endDate, {});
       
       const summary = {
         entradas: 0,
@@ -51,13 +50,13 @@ export const dashboardService = {
   },
 
   // Get transactions by concept for current month
-  async getTransactionsByConcept(sucursalId = null) {
+  async getTransactionsByConcept() {
     try {
       const now = new Date();
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
       const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-      return this.getTransactionsByConceptForDateRange(startOfMonth, endOfMonth, sucursalId);
+      return this.getTransactionsByConceptForDateRange(startOfMonth, endOfMonth);
     } catch (error) {
       console.error('Error getting transactions by concept:', error);
       throw new Error('Error al obtener transacciones por concepto');
@@ -65,10 +64,9 @@ export const dashboardService = {
   },
 
   // Get transactions by concept for a specific date range
-  async getTransactionsByConceptForDateRange(startDate, endDate, sucursalId = null) {
+  async getTransactionsByConceptForDateRange(startDate, endDate) {
     try {
-      const filters = sucursalId && sucursalId !== 'global' ? { sucursalId } : {};
-      const transactions = await transactionService.getByDateRange(startDate, endDate, filters);
+      const transactions = await transactionService.getByDateRange(startDate, endDate, {});
       const concepts = await conceptService.getAll();
       
       // Create a map of concept names
@@ -110,11 +108,10 @@ export const dashboardService = {
   },
 
   // Get monthly trends for the last 6 months
-  async getMonthlyTrends(sucursalId = null) {
+  async getMonthlyTrends() {
     try {
       const trends = [];
       const now = new Date();
-      const filters = sucursalId && sucursalId !== 'global' ? { sucursalId } : {};
       
       // Get data for the last 6 months
       for (let i = 5; i >= 0; i--) {
@@ -122,7 +119,7 @@ export const dashboardService = {
         const startOfMonth = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
         const endOfMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0, 23, 59, 59);
         
-        const transactions = await transactionService.getByDateRange(startOfMonth, endOfMonth, filters);
+        const transactions = await transactionService.getByDateRange(startOfMonth, endOfMonth, {});
         
         const monthData = {
           month: monthDate.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' }),

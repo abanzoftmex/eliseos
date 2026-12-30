@@ -11,6 +11,8 @@ import {
   ArrowUpOnSquareIcon,
   PlusIcon,
 } from '@heroicons/react/24/outline';
+import { showErrorToast } from '@/utils/toast';
+import { confirmDialog } from '@/utils/dialogs';
 
 export default function GeneralesPage() {
   const { user, userRole, loading: authLoading } = useAuth();
@@ -71,11 +73,13 @@ export default function GeneralesPage() {
   };
 
   const handleDeleteGeneral = async (general) => {
-    if (
-      !confirm(
-        `¿Estás seguro de que deseas eliminar el general "${general.name}"?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar general?",
+      description: `¿Estás seguro de que deseas eliminar el general "${general.name}"?`,
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -83,7 +87,7 @@ export default function GeneralesPage() {
       await generalService.delete(general.id, { role: user.userRole });
       await loadGenerals(); // Reload the list
     } catch (error) {
-      alert(`Error al eliminar el general: ${error.message}`);
+      showErrorToast(`Error al eliminar el general: ${error.message}`);
     }
   };
 

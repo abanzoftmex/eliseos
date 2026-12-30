@@ -11,7 +11,6 @@ const ClassCardTooltip = ({
   onShowDayActivities, // Nueva prop para mostrar actividades del día
   isDeleting = false,
   tooltipPosition = 'right', // 'right' o 'left'
-  sucursalName = null,
 }) => {
   const [showTooltip, setShowTooltip] = useState(false);
   const hideTimeoutRef = useRef(null);
@@ -96,9 +95,6 @@ const ClassCardTooltip = ({
             <FontAwesomeIcon icon={faClock} className="w-3 h-3" />
             <span className="text-xs font-semibold">{formatTime(clase.horaInicio || clase.horaEspecifica)}</span>
           </div>
-        )}
-        {sucursalName && (
-          <div className="text-[10px] text-gray-600 truncate mt-0.5 font-medium">{sucursalName}</div>
         )}
       </div>
 

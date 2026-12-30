@@ -15,6 +15,7 @@ import {
 
 import DataTable from '../../../components/common/DataTable';
 import { formatPrice } from '../../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../../utils/dialogs';
 
 function PackageUsersPage({ packageData, initialUsers, initialPagination, initialFilters, errorDetails }) {
   const router = useRouter();
@@ -101,7 +102,13 @@ function PackageUsersPage({ packageData, initialUsers, initialPagination, initia
   const handleRemoveUser = async (user) => {
     const confirmMessage = `¿Estás seguro de que quieres eliminar a "${user.name}" de este paquete?`;
 
-    if (!window.confirm(confirmMessage)) {
+    const confirmed = await confirmDialog({
+      title: '¿Remover usuario del paquete?',
+      description: confirmMessage,
+      confirmText: 'Remover',
+      variant: 'destructive',
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -419,14 +426,22 @@ function PackageUsersPage({ packageData, initialUsers, initialPagination, initia
 
 // Server-Side Rendering
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'paquetes.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
   const { page = 1, search = '', sortBy = 'name', sortOrder = 'asc' } = context.query;
 
   try {
-    // Construir URL completa para la API
-    const protocol = context.req.headers['x-forwarded-proto'] || 'http';
-    const host = context.req.headers.host;
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
 
     const queryParams = new URLSearchParams({
       page: page.toString(),
@@ -436,7 +451,9 @@ export async function getServerSideProps(context) {
       sortOrder: sortOrder.toString()
     });
 
-    const response = await fetch(`${baseUrl}/api/paquetes/${id}/usuarios?${queryParams}`);
+    const response = await fetch(`${baseUrl}/api/paquetes/${encodeURIComponent(id)}/usuarios?${queryParams}`, {
+      headers: { cookie: auth.cookieHeader },
+    });
 
     if (!response.ok) {
       if (response.status === 404) {
@@ -472,7 +489,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'paquetes.view',
         activeSection: "paquetes"
       }
     };

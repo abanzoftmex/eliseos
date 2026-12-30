@@ -30,7 +30,7 @@ import {
   Gift
 } from "lucide-react";
 import useAuthStore from "@/store/authStore";
-import useSucursalStore, { ALL_SUCURSALES_ID } from "@/store/sucursalStore";
+import { showErrorToast } from "@/utils/toast";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -169,10 +169,10 @@ function AttendanceCard({ activity, userId, collectionName, onUpdate }) {
         onUpdate();
       } else {
         const json = await res.json();
-        alert(json.error || "Error al marcar asistencia");
+        showErrorToast(json.error || "Error al marcar asistencia");
       }
     } catch (e) {
-      alert("Error de conexión");
+      showErrorToast("Error de conexión");
     } finally {
       setMarking(false);
     }
@@ -270,9 +270,6 @@ function AdminQrScannerContent() {
   const router = useRouter();
   const { token } = router.query;
   const currentUser = useAuthStore((s) => s.currentUser);
-  const selectedSucursal = useSucursalStore((s) => s.selectedSucursal);
-  const sucursales = useSucursalStore((s) => s.sucursales);
-  const getSucursal = useSucursalStore((s) => s.getSucursal);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -280,8 +277,6 @@ function AdminQrScannerContent() {
   const [registering, setReg] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [regError, setRegError] = useState(null);
-  const [showPicker, setShowPicker] = useState(false);
-  const [pickedSucursal, setPicked] = useState(null);
   const [passportSummary, setPassportSummary] = useState(null);
 
   const reloadData = async () => {
@@ -358,30 +353,12 @@ function AdminQrScannerContent() {
 
   function handleRegistrarAccesoClick() {
     if (registering || registered) return;
-    if (selectedSucursal === ALL_SUCURSALES_ID) {
-      setPicked(null);
-      setShowPicker(true);
-    } else {
-      const sucObj = getSucursal(selectedSucursal);
-      const userSucursalNames = data?.user?.sucursales || [];
-      const belongs =
-        userSucursalNames.length === 0 ||
-        userSucursalNames.includes(sucObj?.name);
-      if (belongs) {
-        doRegistrar(selectedSucursal);
-      } else {
-        setPicked(null);
-        setShowPicker(true);
-      }
-    }
+    doRegistrar();
   }
 
-  async function doRegistrar(sucursalId) {
-    setShowPicker(false);
+  async function doRegistrar() {
     setReg(true);
     setRegError(null);
-    const sucursalObj = getSucursal(sucursalId);
-    const sucursalNombre = sucursalObj?.name || sucursalId || null;
     try {
       const nombre =
         currentUser?.displayName || currentUser?.email || "Administrador";
@@ -392,8 +369,6 @@ function AdminQrScannerContent() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             registradoPor: nombre,
-            sucursal: sucursalId || null,
-            sucursalNombre,
           }),
         },
       );
@@ -446,11 +421,6 @@ function AdminQrScannerContent() {
   const age = calcAge(user?.fechaNacimiento);
   const birth = formatDate(user?.fechaNacimiento);
   const initial = user?.name?.charAt(0).toUpperCase() || "U";
-
-  const userSucursalNames = user?.sucursales || [];
-  const validSucursales = sucursales.filter(
-    (s) => userSucursalNames.length === 0 || userSucursalNames.includes(s.name),
-  );
 
   return (
     <div className="max-w-6xl mx-auto p-6 md:p-10 space-y-10 animate-fade-in pb-20">
@@ -818,47 +788,6 @@ function AdminQrScannerContent() {
           )}
         </div>
       </div>
-
-      {showPicker && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
-          <div
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
-            onClick={() => setShowPicker(false)}
-          />
-          <div className="bg-white rounded-[2rem] p-10 w-full max-w-sm relative z-10 shadow-2xl">
-            <h3 className="text-xl font-black text-[#0f172a] mb-8">
-              Seleccionar Sede
-            </h3>
-            <div className="space-y-3 mb-10">
-              {validSucursales.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setPicked(s.id)}
-                  className={`w-full flex items-center justify-between p-4 rounded-2xl border-2 transition-all ${pickedSucursal === s.id ? "border-[#0ea5e9] bg-sky-50 text-[#0ea5e9]" : "border-slate-50 bg-slate-50 text-slate-600 hover:border-slate-200"}`}
-                >
-                  <span className="text-sm font-bold">{s.name}</span>
-                  {pickedSucursal === s.id && <Check size={16} />}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-4">
-              <button
-                onClick={() => setShowPicker(false)}
-                className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-xl text-xs font-black uppercase tracking-widest"
-              >
-                Cerrar
-              </button>
-              <button
-                onClick={() => pickedSucursal && doRegistrar(pickedSucursal)}
-                disabled={!pickedSucursal}
-                className="flex-2 py-3 bg-[#0f172a] text-white rounded-xl text-xs font-black uppercase tracking-widest disabled:opacity-50"
-              >
-                Confirmar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

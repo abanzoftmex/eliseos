@@ -1,77 +1,66 @@
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../../../../../lib/firebase';
-import { getUserType } from '../../../../../lib/firebase/packagesService';
+import { adminDb } from '../../../../core/firebase/admin.js';
+import { requireAnyPermission } from '../../../../../lib/server/requirePermission.js';
+import { isSafeDocId } from '../../../../../lib/server/inputValidation.js';
+import {
+  applyNoStoreHeaders,
+  resolveMemberAdmin,
+  serializeFirestoreValue,
+} from '../../../../../lib/server/memberLookupAdmin.js';
 
-export default async function handler(req, res) {
-  const { id } = req.query;
+export function createClienteProductosHandler(deps = {}) {
+  const checkAnyPermission = deps.requireAnyPermission || requireAnyPermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  if (req.method !== 'GET') {
-    return res.status(405).json({ success: false, error: 'Method not allowed' });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  try {
-    // Determinar el tipo de usuario
-    const userType = await getUserType(id);
-    if (!userType) {
-      return res.status(404).json({ success: false, error: 'Usuario no encontrado' });
+    if (req.method !== 'GET') {
+      return res.status(405).json({ success: false, error: 'Method not allowed' });
     }
 
-    const userCollection = userType === 'cliente' ? 'clientes' : 'atletas';
+    const actor = await checkAnyPermission(req, res, ['clientes.view', 'productos.assign']);
+    if (!actor) return;
 
-    // Obtener productos asignados
-    const productosRef = collection(db, userCollection, id, 'productosAsignados');
-    const productosSnapshot = await getDocs(productosRef);
+    const { id } = req.query || {};
+    if (!isSafeDocId(id)) {
+      return res.status(400).json({ success: false, error: 'ID de usuario inválido o requerido' });
+    }
 
-    const productos = [];
-    productosSnapshot.forEach((doc) => {
-      const data = doc.data();
-      
-      // Convertir timestamps de Firestore a strings para serialización
-      let fechaAsignacion = null;
-      if (data.fechaAsignacion) {
-        if (data.fechaAsignacion.toDate && typeof data.fechaAsignacion.toDate === 'function') {
-          fechaAsignacion = data.fechaAsignacion.toDate().toISOString();
-        } else if (typeof data.fechaAsignacion === 'string') {
-          fechaAsignacion = data.fechaAsignacion;
-        }
+    try {
+      const member = await resolveMemberAdmin(id.trim(), dbSvc);
+      if (!member) {
+        return res.status(404).json({ success: false, error: 'Usuario no encontrado' });
       }
-      
-      let createdAt = null;
-      if (data.createdAt) {
-        if (data.createdAt.toDate && typeof data.createdAt.toDate === 'function') {
-          createdAt = data.createdAt.toDate().toISOString();
-        } else if (typeof data.createdAt === 'string') {
-          createdAt = data.createdAt;
-        }
-      }
-      
-      let updatedAt = null;
-      if (data.updatedAt) {
-        if (data.updatedAt.toDate && typeof data.updatedAt.toDate === 'function') {
-          updatedAt = data.updatedAt.toDate().toISOString();
-        } else if (typeof data.updatedAt === 'string') {
-          updatedAt = data.updatedAt;
-        }
-      }
-      
-      productos.push({
-        id: doc.id,
-        ...data,
-        fechaAsignacion,
-        createdAt,
-        updatedAt,
+
+      const productosSnap = await dbSvc
+        .collection(member.collectionName)
+        .doc(member.userId)
+        .collection('productosAsignados')
+        .get();
+
+      const productos = productosSnap.docs.map((d) => {
+        const data = serializeFirestoreValue(d.data() || {});
+        return {
+          id: d.id,
+          ...data,
+          fechaAsignacion: data.fechaAsignacion ?? null,
+          createdAt: data.createdAt ?? null,
+          updatedAt: data.updatedAt ?? null,
+        };
       });
-    });
 
-    return res.status(200).json({
-      success: true,
-      productos
-    });
-  } catch (error) {
-    console.error('Error fetching user productos:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Error al obtener productos del usuario'
-    });
-  }
+      return res.status(200).json({
+        success: true,
+        productos,
+      });
+    } catch (error) {
+      console.error('Error fetching user productos:', error?.message);
+      return res.status(500).json({
+        success: false,
+        error: 'Error al obtener productos del usuario',
+      });
+    }
+  };
 }
+
+export default createClienteProductosHandler();

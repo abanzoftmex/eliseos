@@ -4,7 +4,6 @@ import ConceptSelector from "./ConceptSelector";
 import SubconceptSelector from "./SubconceptSelector";
 import ProviderSelector from "./ProviderSelector";
 import ClienteSelector from "./ClienteSelector";
-import SucursalSelector from "./SucursalSelector";
 import ConceptModal from "./ConceptModal";
 import SubconceptModal from "./SubconceptModal";
 import GeneralModal from "./GeneralModal";
@@ -16,8 +15,7 @@ import FileUpload from "../ui/FileUpload";
 import { conceptService } from "../../lib/services/conceptService";
 import { subconceptService } from "../../lib/services/subconceptService";
 import { paymentService } from "../../lib/services/paymentService";
-import { sendEmailWithRateLimit } from "../../lib/utils";
-import useSucursalStore, { GLOBAL_SUCURSAL_ID } from "@finanzas/stores/sucursalStore";
+import { sendFinancialNotification } from "../../lib/utils";
 
 const TransactionForm = ({
   type,
@@ -46,9 +44,6 @@ const TransactionForm = ({
       initialDate = `${year}-${month}-${day}`;
     }
     
-    const storeSucursal = useSucursalStore.getState().selectedSucursal;
-    const defaultSucursalId = storeSucursal !== GLOBAL_SUCURSAL_ID ? storeSucursal : "";
-
     return {
       type: type || initialData?.type || "entrada",
       generalId: initialData?.generalId || "",
@@ -59,7 +54,6 @@ const TransactionForm = ({
       date: initialDate,
       providerId: initialData?.providerId || "", // Only for salidas
       clienteId: initialData?.clienteId || "",
-      sucursalId: initialData?.sucursalId || defaultSucursalId,
     };
   });
 
@@ -88,7 +82,6 @@ const TransactionForm = ({
   const subconceptSelectorRef = useRef();
   const providerSelectorRef = useRef();
   const clienteSelectorRef = useRef();
-  const sucursalSelectorRef = useRef();
   const toast = useToast();
   const { user } = useAuth();
 
@@ -222,14 +215,6 @@ const TransactionForm = ({
     }));
   };
 
-  const handleSucursalChange = (sucursalId) => {
-    setFormData((prev) => ({
-      ...prev,
-      sucursalId,
-      clienteId: "", // Reset cliente when sucursal changes
-    }));
-  };
-
   const validateForm = () => {
     const newErrors = {};
 
@@ -327,18 +312,12 @@ const TransactionForm = ({
         if (formData.providerId) {
           transactionData.providerId = formData.providerId;
         }
-        if (formData.sucursalId) {
-          transactionData.sucursalId = formData.sucursalId;
-        }
       }
 
-      // Add clienteId and sucursalId for entradas
+      // Add clienteId for entradas
       if (formData.type === "entrada") {
         if (formData.clienteId) {
           transactionData.clienteId = formData.clienteId;
-        }
-        if (formData.sucursalId) {
-          transactionData.sucursalId = formData.sucursalId;
         }
       }
 
@@ -396,122 +375,15 @@ const TransactionForm = ({
           }
         }
         toast.success("Transacción creada exitosamente");
-        // If it's an expense (salida), notify accountant
-        if (transactionData.type === "salida") {
+        // If it's an expense (salida), notify accountant via server-side template
+        if (transactionData.type === "salida" && result?.id) {
           try {
-                const { accountantEmails } = await settingsService.getEmails();
-                const recipients = Array.isArray(accountantEmails)
-                  ? accountantEmails
-                  : [];
-                if (recipients.length > 0) {
-                  // Obtener información del general, concepto y subconcepto
-                  let conceptName = "N/A";
-                  let subconceptName = "N/A";
-                  let generalName = "N/A";
-                  let providerName = "N/A";
-                  let providerInfo = "";
-                  
-                  try {
-                    // Obtener datos del concepto si está disponible
-                    if (transactionData.conceptId) {
-                      try {
-                        const conceptData = await conceptService.getById(transactionData.conceptId);
-                        conceptName = conceptData?.name || "N/A";
-                        const genId = transactionData.generalId || conceptData?.generalId;
-                        if (genId) {
-                          try {
-                            const genData = await generalService.getById(genId);
-                            generalName = genData?.name || generalName;
-                          } catch (e) {
-                            console.error("Error getting general:", e);
-                          }
-                        }
-                      } catch (err) {
-                        console.error("Error getting concept:", err);
-                      }
-                    }
-                    
-                    // Obtener datos del subconcepto si está disponible
-                    if (transactionData.subconceptId) {
-                      try {
-                        const subData = await subconceptService.getById(transactionData.subconceptId);
-                        subconceptName = subData?.name || "N/A";
-                      } catch (err) {
-                        console.error("Error getting subconcept:", err);
-                      }
-                    }
-                    
-                    // Obtener datos del proveedor si está disponible
-                    if (transactionData.providerId) {
-                      try {
-                        const providerResponse = await fetch(`/api/providers/${transactionData.providerId}`);
-                        if (providerResponse.ok) {
-                          const providerData = await providerResponse.json();
-                          providerName = providerData.name || "N/A";
-                          providerInfo = `
-                          <li><strong>Proveedor:</strong> ${providerData.name || "N/A"}
-                            ${providerData.rfc ? `<br>RFC: ${providerData.rfc}` : ""}
-                          </li>`;
-                          
-                          // Añadir información bancaria si está disponible
-                          if (providerData.bankAccounts && providerData.bankAccounts.length > 0) {
-                            const account = providerData.bankAccounts[0];
-                            providerInfo += `
-                            <li>
-                              <strong>Cuenta bancaria:</strong>
-                              <ul>
-                                <li>Banco: ${account.bank || 'N/A'}</li>
-                                <li>Cuenta: ${account.accountNumber || 'N/A'}</li>
-                                <li>CLABE: ${account.clabe || 'N/A'}</li>
-                              </ul>
-                            </li>`;
-                          }
-                        }
-                      } catch (err) {
-                        console.error("Error fetching provider:", err);
-                      }
-                  }
-                  } catch (err) {
-                    console.error("Error fetching transaction details:", err);
-                  }
-                  
-                  // Información de división
-                  const divisionInfo = transactionData.division ? 
-                    `<li><strong>División:</strong> ${transactionData.division}</li>` : "";
-                  
-                  // Importar el template de correo
-                  const { createEmailTemplate, createExpenseNotificationContent } = await import('../../lib/emailTemplates');
-                  
-                  const subject = `Favor de cubrir este gasto - ${conceptName} - #${String(result.id).slice(-8)}`;
-                  
-                  // Crear el contenido del correo usando el template
-                  const emailContent = createExpenseNotificationContent({
-                    amount: parseFloat(transactionData.amount).toFixed(2),
-                    date: transactionData.date.toLocaleDateString("es-MX"),
-                    conceptName,
-                    descriptionName: undefined, // obsolete
-                    providerInfo,
-                    divisionInfo,
-                    txId: result.id,
-                    detailUrl: `${window.location.origin}/admin/transacciones/detalle/${result.id}`,
-                    generalName,
-                    subconceptName,
-                    freeDescription: transactionData.description
-                  });
-                  
-                  // Aplicar el template completo
-                  const html = createEmailTemplate({
-                    title: 'Solicitud de Pago',
-                    content: emailContent
-                  });
-                  for (const to of recipients) {
-                    try {
-                      await sendEmailWithRateLimit(to, subject, html);
-                    } catch (e) {
-                      console.error("Error sending to recipient", to, e);
-                    }
-                  }
-                }
+            await sendFinancialNotification({
+              template: "expense_request",
+              transactionId: result.id,
+              deliveryMode: "auto",
+              idempotencyKey: `expense_request:${result.id}`,
+            });
           } catch (err) {
             console.error("Error sending accountant notification:", err);
           }
@@ -522,8 +394,6 @@ const TransactionForm = ({
 
       // Reset form if creating new transaction
       if (!initialData) {
-        const storeSucursal = useSucursalStore.getState().selectedSucursal;
-        const defaultSucursalId = storeSucursal !== GLOBAL_SUCURSAL_ID ? storeSucursal : "";
         setFormData({
           type: type || "entrada",
           generalId: "",
@@ -534,7 +404,6 @@ const TransactionForm = ({
           date: new Date().toISOString().split("T")[0],
           providerId: "",
           clienteId: "",
-          sucursalId: defaultSucursalId,
         });
         setFiles([]);
         setAttachmentProgress(0);
@@ -762,73 +631,42 @@ const TransactionForm = ({
           </div>
         </div>
 
-        {/* Tercera fila: Proveedor / Sucursal - Solo para salidas */}
+        {/* Tercera fila: Proveedor - Solo para salidas */}
         {formData.type === "salida" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Proveedor (opcional)
-              </label>
-              <ProviderSelector
-                ref={providerSelectorRef}
-                value={formData.providerId}
-                onChange={handleProviderChange}
-                onCreateNew={() =>
-                  toast.info(
-                    "Funcionalidad de crear proveedor será implementada próximamente"
-                  )
-                }
-                disabled={loading}
-              />
-              {errors.providerId && (
-                <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Sucursal (opcional)
-              </label>
-              <SucursalSelector
-                ref={sucursalSelectorRef}
-                value={formData.sucursalId}
-                onChange={(sucursalId) => setFormData(prev => ({ ...prev, sucursalId }))}
-                disabled={loading}
-                placeholder="Seleccionar sucursal..."
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Proveedor (opcional)
+            </label>
+            <ProviderSelector
+              ref={providerSelectorRef}
+              value={formData.providerId}
+              onChange={handleProviderChange}
+              onCreateNew={() =>
+                toast.info(
+                  "Funcionalidad de crear proveedor será implementada próximamente"
+                )
+              }
+              disabled={loading}
+            />
+            {errors.providerId && (
+              <p className="mt-1 text-sm text-red-600">{errors.providerId}</p>
+            )}
           </div>
         )}
 
-        {/* Sucursal / Cliente - Solo para entradas */}
+        {/* Cliente - Solo para entradas */}
         {formData.type === "entrada" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Sucursal (opcional)
-              </label>
-              <SucursalSelector
-                ref={sucursalSelectorRef}
-                value={formData.sucursalId}
-                onChange={handleSucursalChange}
-                disabled={loading}
-                placeholder="Seleccionar sucursal..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Cliente (opcional)
-              </label>
-              <ClienteSelector
-                ref={clienteSelectorRef}
-                value={formData.clienteId}
-                onChange={handleClienteChange}
-                sucursalId={formData.sucursalId}
-                disabled={loading}
-                placeholder="Seleccionar cliente..."
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Cliente (opcional)
+            </label>
+            <ClienteSelector
+              ref={clienteSelectorRef}
+              value={formData.clienteId}
+              onChange={handleClienteChange}
+              disabled={loading}
+              placeholder="Seleccionar cliente..."
+            />
           </div>
         )}
 

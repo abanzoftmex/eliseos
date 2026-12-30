@@ -27,6 +27,11 @@ import {
   ArrowRight
 } from 'lucide-react';
 import PortalLayout, { usePortal } from '@/components/portal/PortalLayout';
+import {
+  calcularDiasRestantes,
+  calcularFechaExpiracion,
+  isPaqueteActivo,
+} from '@/utils/packageUtils';
 
 function formatDate(v) {
   if (!v) return null;
@@ -112,7 +117,8 @@ function EditableField({ icon: Icon, label, value, fieldKey, onSave, accent = '#
             <p className="text-sm font-bold text-science-900 leading-tight break-words">{value || <span className="text-science-200 italic font-medium">No definido</span>}</p>
             <button 
               onClick={() => setEditing(true)} 
-              className="opacity-0 group-hover:opacity-100 w-8 h-8 rounded-lg bg-science-50 text-science-400 hover:text-primary hover:bg-primary/10 transition-all flex items-center justify-center shrink-0"
+              aria-label={`Editar ${label}`}
+              className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 w-8 h-8 rounded-lg bg-science-50 text-science-500 hover:text-primary hover:bg-primary/10 transition-all flex items-center justify-center shrink-0"
             >
               <Pencil size={14} />
             </button>
@@ -134,23 +140,6 @@ function SectionTitle({ children, icon: Icon }) {
   );
 }
 
-function calcDiasRestantes(fechaAsignacion) {
-  if (!fechaAsignacion) return 0;
-  const fecha = new Date(fechaAsignacion);
-  if (isNaN(fecha.getTime())) return 0;
-  const diffTime = new Date() - fecha;
-  return 30 - Math.floor(diffTime / (1000 * 60 * 60 * 24));
-}
-
-function calcFechaExpiracion(fechaAsignacion) {
-  if (!fechaAsignacion) return null;
-  const fecha = new Date(fechaAsignacion);
-  if (isNaN(fecha.getTime())) return null;
-  const exp = new Date(fecha);
-  exp.setDate(exp.getDate() + 30);
-  return exp;
-}
-
 function PerfilContent() {
   const portalData = usePortal();
   const user       = portalData?.user;
@@ -159,7 +148,7 @@ function PerfilContent() {
   const age        = calculateAge(user?.fechaNacimiento);
   const birth      = formatDate(user?.fechaNacimiento);
 
-  const activePackages = packages.filter(p => p.activo && calcDiasRestantes(p.fechaAsignacion) > 0);
+  const activePackages = packages.filter(p => isPaqueteActivo(p));
 
   const [feedback, setFeedback] = useState(null);
   const [editingName, setEditingName] = useState(false);
@@ -167,11 +156,17 @@ function PerfilContent() {
   const [finanzas, setFinanzas] = useState(null);
 
   useEffect(() => {
+    setCurrentName(user?.name || '');
+  }, [user?.name]);
+
+  useEffect(() => {
     fetch('/api/portal-usuarios/estado-de-cuenta')
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (d) setFinanzas(d); })
       .catch(() => {});
   }, []);
+
+  const totalPendiente = Number(finanzas?.summary?.totalPendiente ?? finanzas?.totalPendiente ?? 0);
 
   const updateField = async (key, val) => {
     try {
@@ -186,6 +181,7 @@ function PerfilContent() {
         return false;
       } else {
         if (portalData?.user) portalData.user[key] = val;
+        portalData?.refreshPortal?.();
         setFeedback({ type: 'ok', msg: 'Cambio guardado exitosamente' });
         setTimeout(() => setFeedback(null), 3000);
         return true;
@@ -229,7 +225,7 @@ function PerfilContent() {
 
           <div className="flex-1 text-center md:text-left space-y-6">
             <div className="space-y-2">
-              <p className="text-primary font-black text-[10px] uppercase tracking-[0.4em]">Pasaporte Digital</p>
+              <p className="text-[#c2ef03] font-black text-[10px] uppercase tracking-[0.4em]">Pasaporte Digital</p>
               
               {editingName ? (
                 <div className="flex flex-col md:flex-row items-center gap-3 animate-fade-in">
@@ -249,7 +245,8 @@ function PerfilContent() {
                   <h1 className="text-4xl lg:text-5xl font-black text-white tracking-tight">{user?.name || 'Usuario'}</h1>
                   <button 
                     onClick={() => setEditingName(true)}
-                    className="opacity-0 group-hover:opacity-100 p-2 bg-white/10 text-white rounded-xl hover:bg-primary transition-all border border-white/10"
+                    aria-label="Editar nombre"
+                    className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-2 bg-white/10 text-white rounded-xl hover:bg-primary transition-all border border-white/10"
                   >
                     <Pencil size={16} />
                   </button>
@@ -347,23 +344,23 @@ function PerfilContent() {
         <div className="bg-gradient-to-br from-science-900 to-science-950 text-white rounded-[2rem] p-6 sm:p-8 shadow-xl border border-science-800 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <div className="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center border border-primary/30">
+              <div className="w-12 h-12 rounded-2xl bg-[#c2ef03]/15 text-[#c2ef03] flex items-center justify-center border border-[#c2ef03]/30">
                 <ClipboardList size={24} />
               </div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-primary bg-primary/10 px-3 py-1 rounded-full border border-primary/20">
+              <span className="text-[10px] font-black uppercase tracking-widest text-[#c2ef03] bg-[#c2ef03]/15 px-3 py-1 rounded-full border border-[#c2ef03]/30">
                 Expediente
               </span>
             </div>
             <div>
               <h3 className="text-xl font-black text-white tracking-tight">Mi Historia Clínica</h3>
-              <p className="text-xs text-science-300 font-medium mt-1 leading-relaxed">
+              <p className="text-xs text-slate-300 font-medium mt-1 leading-relaxed">
                 Revisa tus valoraciones médicas, fichas deportivas, objetivos físicos y consultas de seguimiento.
               </p>
             </div>
           </div>
           <Link
             href="/portal/clinica"
-            className="w-full py-3 px-5 bg-primary hover:bg-science-400 text-science-950 font-black text-xs uppercase tracking-widest rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 group"
+            className="w-full py-3 px-5 bg-[#c2ef03] hover:bg-[#b5df00] text-[#1c4040] font-black text-xs uppercase tracking-widest rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 group"
           >
             <span>Ver Expediente Clínico</span>
             <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
@@ -377,14 +374,14 @@ function PerfilContent() {
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
                 <CreditCard size={24} />
               </div>
-              <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full border ${(finanzas?.totalPendiente || 0) > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-emerald-50 text-emerald-600 border-emerald-200'}`}>
-                {(finanzas?.totalPendiente || 0) > 0 ? `$${finanzas.totalPendiente.toFixed(2)} por liquidar` : 'Al corriente'}
+              <span className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full border ${totalPendiente > 0 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-600 border-emerald-200'}`}>
+                {totalPendiente > 0 ? `$${totalPendiente.toFixed(2)} por liquidar` : 'Al corriente'}
               </span>
             </div>
             <div>
               <h3 className="text-xl font-black text-science-900 tracking-tight">Mis Pagos y Comprobantes</h3>
               <p className="text-xs text-science-500 font-medium mt-1 leading-relaxed">
-                Historial de compras en sucursal, pagos de clases, mensualidades y comprobantes validados.
+                Historial de compras, pagos de clases, mensualidades y comprobantes validados.
               </p>
             </div>
           </div>
@@ -398,29 +395,9 @@ function PerfilContent() {
         </div>
       </div>
 
-      {/* Access and Subscriptions */}
+      {/* Subscriptions */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-fade-in [animation-delay:0.2s]">
-        <div className="lg:col-span-4">
-          <div className="bg-white rounded-[2rem] border border-science-100 p-8 shadow-sm h-full">
-            <SectionTitle icon={MapPin}>Sedes con Acceso</SectionTitle>
-            <div className="flex flex-col gap-3">
-              {user?.sucursales?.length > 0 ? (
-                user.sucursales.map(s => (
-                  <div key={s} className="flex items-center gap-3 p-3 bg-science-50/50 rounded-2xl border border-science-100/50">
-                    <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-primary shadow-sm">
-                      <MapPin size={14} />
-                    </div>
-                    <span className="text-xs font-black text-science-900 uppercase tracking-widest">{s}</span>
-                  </div>
-                ))
-              ) : (
-                <p className="text-xs text-science-400 font-bold italic">No hay sedes asignadas</p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="lg:col-span-8">
+        <div className="lg:col-span-12">
           <div className="bg-white rounded-[2rem] border border-science-100 p-8 shadow-sm h-full">
             <SectionTitle icon={PackageIcon}>Mi Suscripción</SectionTitle>
             {activePackages.length === 0 ? (
@@ -433,8 +410,8 @@ function PerfilContent() {
             ) : (
               <div className="space-y-4">
                 {activePackages.map(pkg => {
-                  const dias = calcDiasRestantes(pkg.fechaAsignacion);
-                  const expDate = calcFechaExpiracion(pkg.fechaAsignacion);
+                  const dias = calcularDiasRestantes(pkg.fechaAsignacion, pkg.validityDays);
+                  const expDate = calcularFechaExpiracion(pkg.fechaAsignacion, pkg.validityDays);
                   const sesUsadas = pkg.sessionsTaken || 0;
                   const sesTotal = pkg.numeroServicios || 0;
 
@@ -449,7 +426,9 @@ function PerfilContent() {
                             <h4 className="text-lg font-black text-science-900 leading-tight">{pkg.nombre}</h4>
                             <div className="flex items-center gap-3 mt-1">
                                <span className="text-[10px] font-black text-science-400 uppercase tracking-widest">{pkg.tipo || 'Plan Science'}</span>
-                               <span className={`text-[10px] font-black uppercase tracking-widest ${dias <= 3 ? 'text-red-500' : 'text-primary'}`}>{dias} días vigentes</span>
+                               <span className={`text-[10px] font-black uppercase tracking-widest ${dias !== null && dias <= 3 ? 'text-red-500' : 'text-primary'}`}>
+                                 {dias === null ? 'Sin vencimiento' : `${dias} ${dias === 1 ? 'día vigente' : 'días vigentes'}`}
+                               </span>
                             </div>
                           </div>
                         </div>
@@ -460,7 +439,7 @@ function PerfilContent() {
                           </div>
                           <div className="bg-white px-4 py-3 rounded-2xl text-center min-w-[120px] border border-science-100 shadow-sm">
                             <p className="text-[9px] font-black text-science-300 uppercase tracking-widest mb-1">Vence</p>
-                            <p className="text-sm font-black text-science-900">{expDate ? formatDate(expDate.toISOString()) : '—'}</p>
+                            <p className="text-sm font-black text-science-900">{expDate ? formatDate(expDate.toISOString()) : 'Sin vencimiento'}</p>
                           </div>
                         </div>
                       </div>

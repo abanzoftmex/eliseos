@@ -4,6 +4,8 @@ import AdminLayout from "@finanzas/components/layout/AdminLayout";
 import DescriptionModal from "@finanzas/components/forms/DescriptionModal";
 import { descriptionService } from "@finanzas/lib/services/descriptionService";
 import { useAuth } from "@finanzas/context/AuthContext";
+import { showErrorToast } from "@/utils/toast";
+import { confirmDialog } from "@/utils/dialogs";
 
 export default function DescripcionesPage() {
   const { user, loading: authLoading } = useAuth();
@@ -55,11 +57,13 @@ export default function DescripcionesPage() {
   };
 
   const handleDeleteDescription = async (description) => {
-    if (
-      !confirm(
-        `¿Estás seguro de que deseas eliminar la descripción "${description.name}"?`
-      )
-    ) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar descripción?",
+      description: `¿Estás seguro de que deseas eliminar la descripción "${description.name}"?`,
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -67,7 +71,7 @@ export default function DescripcionesPage() {
       await descriptionService.delete(description.id);
       await loadData(); // Reload the list
     } catch (error) {
-      alert(`Error al eliminar la descripción: ${error.message}`);
+      showErrorToast(`Error al eliminar la descripción: ${error.message}`);
     }
   };
 

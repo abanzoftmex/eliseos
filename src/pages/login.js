@@ -1,36 +1,34 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/router';
-import { signInWithEmailAndPassword } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../../lib/firebase';
+import { signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'firebase/auth';
+import { auth } from '../../lib/firebase';
 import useAuthStore from '../store/authStore';
-import { setCookie, getCookie, hasCookie } from '../utils/cookieUtils';
 import {
   Mail,
   Lock,
   LogIn,
-  AlertCircle, 
+  AlertCircle,
   Eye,
   EyeOff,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { isAuthenticated, setCurrentUser } = useAuthStore();
+  const { setCurrentUser } = useAuthStore();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Debug: verificar cookies al cargar
-  useEffect(() => {
-    console.log('=== DEBUG LOGIN PAGE ===');
-    console.log('isAuthenticated:', isAuthenticated);
-    console.log('Todas las cookies:', document.cookie);
-    console.log('Cookie auth-token:', getCookie('auth-token'));
-    console.log('Tiene cookie auth-token:', hasCookie('auth-token'));
-  }, [isAuthenticated]);
+  // Modal de recuperación de contraseña
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetMessage, setResetMessage] = useState('');
+  const [resetError, setResetError] = useState('');
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -38,117 +36,82 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      // Si estamos en desarrollo y Firebase aún tiene placeholders, permitir acceso directo
-      const isDummyFirebase = !process.env.NEXT_PUBLIC_FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY.includes('tu_api_key');
-      if (process.env.NODE_ENV === 'development' && isDummyFirebase) {
-        const mockUser = {
-          uid: 'dev-admin-eliseos-001',
-          email: email || 'admin@eliseos.mx',
-          displayName: 'Administrador Elíseos',
-        };
-        setCurrentUser(mockUser, 'admin');
-        setCookie('auth-token', mockUser.uid, 7);
-        setCookie('auth-role', 'admin', 7);
-        await new Promise(resolve => setTimeout(resolve, 100));
-        window.location.href = '/dashboard';
-        return;
-      }
+      const normalizedEmail = email.trim().toLowerCase();
 
-      // 1. Autenticar con Firebase
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
+      // 1. Autenticar con Firebase Authentication
+      const userCredential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
       const user = userCredential.user;
-      
-      // 2. Obtener datos del usuario de Firestore
-      let userData = {
-        uid: user.uid,
-        nombre: 'Administrador Eliseos',
-        email: user.email,
-        rol: 'admin',
-        activo: true
-      };
 
-      try {
-        const userDocRef = doc(db, 'users', user.uid);
-        const userDoc = await getDoc(userDocRef);
-        
-        if (!userDoc.exists()) {
-          // Si es el admin inicial y no existe en Firestore, intentar inicializarlo
-          if (email.toLowerCase().includes('admin') || email.toLowerCase() === 'admin@eliseos.mx') {
-            try {
-              await setDoc(userDocRef, {
-                ...userData,
-                fechaCreacion: new Date().toISOString()
-              });
-            } catch (writeErr) {
-              console.warn('Advertencia al escribir en Firestore (verificar reglas):', writeErr);
-            }
-          } else {
-            throw new Error('Usuario no encontrado en la base de datos. Contacta al administrador.');
-          }
-        } else {
-          userData = userDoc.data();
-        }
-      } catch (firestoreError) {
-        console.warn('Aviso al consultar Firestore:', firestoreError);
-        // Si el usuario es el admin y Firestore tiene reglas restrictivas aún, permitir acceso como admin
-        if (!email.toLowerCase().includes('admin') && email.toLowerCase() !== 'admin@eliseos.mx') {
-          throw firestoreError;
-        }
+      // 2. Obtener ID Token y canjear por Session Cookie HttpOnly verificada en servidor
+      const idToken = await user.getIdToken(true);
+      const sessionRes = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      });
+
+      const sessionData = await sessionRes.json().catch(() => ({}));
+
+      if (!sessionRes.ok || !sessionData.success || !sessionData.user) {
+        await signOut(auth);
+        throw new Error(sessionData.error || 'Tu cuenta no tiene acceso autorizado al sistema.');
       }
-      
-      // Verificar que el usuario esté activo
-      if (userData.activo === false) {
-        throw new Error('Tu cuenta ha sido desactivada. Contacta al administrador.');
-      }
-      
-      // 3. Establecer usuario y rol en el store
-      setCurrentUser(user, userData.rol || 'admin');
-      
-      // 4. Establecer cookie de autenticación para el middleware
-      setCookie('auth-token', user.uid, 7); // 7 días
-      setCookie('auth-role', userData.rol || 'admin', 7);
-      
-      // Pequeño delay para asegurar que la cookie se establezca
-      await new Promise(resolve => setTimeout(resolve, 100));
-      
-      // 5. Redirigir al dashboard (forzar recarga para que el middleware detecte la cookie)
-      window.location.href = '/dashboard';
-      
-    } catch (error) {
-      console.error('Error al iniciar sesión:', error);
-      
-      // Manejar errores específicos
-      if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password') {
-        setError('Email o contraseña incorrectos');
-      } else if (error.code === 'auth/user-not-found') {
-        setError('No existe una cuenta con este email');
-      } else if (error.code === 'auth/too-many-requests') {
-        setError('Demasiados intentos fallidos. Intenta más tarde.');
-      } else if (error.code === 'auth/invalid-email') {
-        setError('El formato del email es inválido');
+
+      // 3. Hidratar estado de cliente con datos verificados por el servidor
+      setCurrentUser(sessionData.user, sessionData.user.rol, sessionData.user);
+
+      // 4. Navegación SPA al dashboard reutilizando la sesión recién verificada
+      await router.replace('/dashboard');
+    } catch (err) {
+      if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password') {
+        setError('Correo electrónico o contraseña incorrectos.');
+      } else if (err.code === 'auth/user-not-found') {
+        setError('No existe una cuenta registrada con este correo electrónico.');
+      } else if (err.code === 'auth/user-disabled') {
+        setError('Tu cuenta ha sido desactivada. Contacta al administrador.');
+      } else if (err.code === 'auth/too-many-requests') {
+        setError('Demasiados intentos fallidos. Intenta nuevamente más tarde.');
+      } else if (err.code === 'auth/invalid-email') {
+        setError('El formato del correo electrónico es inválido.');
       } else {
-        setError(error.message || 'Error al iniciar sesión');
+        setError(err.message || 'Error al iniciar sesión.');
       }
     } finally {
       setLoading(false);
     }
   };
 
-  // Función para acceso temporal (SOLO PARA DESARROLLO)
-  const loginAsAdmin = async () => {
-    setEmail('admin@eliseos.mx');
-    setPassword('Admin123456');
-    setLoading(true);
-    const mockUser = {
-      uid: 'dev-admin-eliseos-001',
-      email: 'admin@eliseos.mx',
-      displayName: 'Administrador Elíseos',
-    };
-    setCurrentUser(mockUser, 'admin');
-    setCookie('auth-token', mockUser.uid, 7);
-    setCookie('auth-role', 'admin', 7);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    window.location.href = '/dashboard';
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setResetError('');
+    setResetMessage('');
+
+    const targetEmail = resetEmail.trim().toLowerCase();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setResetError('Ingresa un correo electrónico válido.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      // Mensaje neutro para no confirmar existencia de cuentas
+      setResetMessage(
+        'Si el correo corresponde a una cuenta registrada, recibirás instrucciones para restablecer tu contraseña.'
+      );
+    } catch (err) {
+      if (err.code === 'auth/invalid-email') {
+        setResetError('El formato del correo electrónico es inválido.');
+      } else if (err.code === 'auth/too-many-requests') {
+        setResetError('Demasiadas solicitudes. Intenta nuevamente más tarde.');
+      } else {
+        setResetMessage(
+          'Si el correo corresponde a una cuenta registrada, recibirás instrucciones para restablecer tu contraseña.'
+        );
+      }
+    } finally {
+      setResetLoading(false);
+    }
   };
 
   return (
@@ -156,12 +119,11 @@ export default function LoginPage() {
       {/* Panel izquierdo - Formulario */}
       <div className="flex-1 flex items-center justify-center px-8 py-12 lg:px-16">
         <div className="w-full max-w-md">
-          {/* Logo y Header */}
           <div className="mb-10">
             <div className="mb-6">
-              <img 
-                src="/img/logo_light.png" 
-                alt="Elíseos Box & Fitness" 
+              <img
+                src="/img/logo_light.png"
+                alt="Elíseos Box & Fitness"
                 className="w-72 max-w-full h-auto object-contain"
               />
             </div>
@@ -169,7 +131,6 @@ export default function LoginPage() {
             <p className="text-gray-600 text-lg">Inicia sesión en tu cuenta de staff</p>
           </div>
 
-          {/* Mensaje de error */}
           {error && (
             <div className="mb-8 bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
@@ -181,7 +142,6 @@ export default function LoginPage() {
           )}
 
           <form onSubmit={handleLogin} className="space-y-6">
-            {/* Campo Email */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-3">
                 Correo Electrónico
@@ -194,17 +154,30 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-12 pr-4 py-4 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#1c4040] focus:bg-white transition-all duration-200 text-gray-900"
-                  placeholder="coach@eliseos.mx"
+                  placeholder="usuario@eliseos.mx"
                   disabled={loading}
                 />
               </div>
             </div>
 
-            {/* Campo Password */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-3">
-                Contraseña
-              </label>
+              <div className="flex items-center justify-between mb-3">
+                <label className="block text-sm font-medium text-gray-700">
+                  Contraseña
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetEmail(email);
+                    setResetMessage('');
+                    setResetError('');
+                    setShowResetModal(true);
+                  }}
+                  className="text-xs font-semibold text-[#1c4040] hover:underline"
+                >
+                  ¿Olvidaste tu contraseña?
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
                 <input
@@ -220,13 +193,13 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                 >
                   {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
                 </button>
               </div>
             </div>
 
-            {/* Botón de Login */}
             <button
               type="submit"
               disabled={loading}
@@ -249,20 +222,6 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Ayuda de desarrollo */}
-          {process.env.NODE_ENV === 'development' && (
-            <div className="mt-8 pt-8 border-t border-gray-100">
-              <p className="text-xs text-gray-500 mb-3 text-center">Modo desarrollo - Acceso rápido:</p>
-              <button
-                onClick={loginAsAdmin}
-                className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 py-3 px-4 rounded-xl text-sm font-medium transition-colors"
-              >
-                Acceder como Admin (desarrollo)
-              </button>
-            </div>
-          )}
-
-          {/* Footer info */}
           <div className="mt-12 text-center">
             <p className="text-sm text-gray-500 mb-4">
               ¿No tienes cuenta? Contacta a la administración de Elíseos
@@ -276,36 +235,25 @@ export default function LoginPage() {
 
       {/* Panel derecho - Imagen */}
       <div className="hidden lg:flex lg:flex-1 relative">
-        {/* Imagen de fondo */}
-        <div 
+        <div
           className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-          style={{
-            backgroundImage: `url("/img/poster_login.webp")`
-          }}
+          style={{ backgroundImage: `url("/img/poster_login.webp")` }}
         />
-        
-        {/* Overlay con gradiente Forest Slate (#1c4040) */}
         <div className="absolute inset-0 bg-[#1c4040]/90"></div>
-          
-        {/* Contenido del panel derecho */}
         <div className="relative z-10 flex flex-col justify-center items-start h-full p-16 text-white">
-
           <div className="mb-8">
             <img src="/img/logo_dark.png" alt="Logo" className="w-80 max-w-full h-auto object-contain" />
           </div>
-
           <h2 className="text-3xl font-bold mb-3 font-serif">Elíseos Box & Fitness</h2>
           <p className="text-gray-200 text-lg mb-8 max-w-md">
             Sistema de control operativo y rendimiento atlético
           </p>
-
-          {/* Características destacadas */}
           <div className="space-y-4 w-full max-w-sm">
             {[
               'Control y seguimiento de miembros',
               'Notas clínicas y evolución física',
               'Gestión de clases y reservaciones',
-              'Control de paquetes y membresías'
+              'Control de paquetes y membresías',
             ].map((feature, index) => (
               <div key={index} className="flex items-center gap-3 text-gray-200">
                 <div className="w-2 h-2 bg-[#c2ef03] rounded-full"></div>
@@ -315,6 +263,99 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+
+      {/* Modal recuperación de contraseña */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-gray-900">Recuperar contraseña</h3>
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleResetPassword} className="p-6 space-y-4">
+              <p className="text-sm text-gray-600">
+                Ingresa tu correo electrónico registrado y te enviaremos un enlace seguro para restablecer tu contraseña.
+              </p>
+
+              {resetError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                  {resetError}
+                </div>
+              )}
+
+              {resetMessage && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 size={18} className="shrink-0 mt-0.5 text-emerald-600" />
+                  <span>{resetMessage}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                  Correo electrónico
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="usuario@eliseos.mx"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#1c4040] focus:border-[#1c4040]"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowResetModal(false)}
+                  className="flex-1 py-2.5 px-4 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-xl"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetLoading}
+                  className="flex-1 py-2.5 px-4 bg-[#1c4040] hover:bg-[#255252] text-white font-semibold rounded-xl disabled:opacity-60"
+                >
+                  {resetLoading ? 'Enviando...' : 'Enviar enlace'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+export async function getServerSideProps(context) {
+  const {
+    verifyServerSession,
+    buildClearSessionCookies,
+    hasAnyAuthRelatedCookie,
+  } = await import('../../lib/server/authSession');
+
+  context.res?.setHeader?.('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
+  if (hasAnyAuthRelatedCookie(context.req)) {
+    const session = await verifyServerSession(context.req);
+    if (session.authenticated && session.user) {
+      return {
+        redirect: {
+          destination: '/dashboard',
+          permanent: false,
+        },
+      };
+    }
+    // Limpiar cookie expirada, revocada, forjada o legacy para evitar bucles
+    context.res?.setHeader?.('Set-Cookie', buildClearSessionCookies());
+  }
+
+  return { props: {} };
 }

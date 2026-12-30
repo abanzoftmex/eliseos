@@ -15,6 +15,11 @@ import {
   Zap,
 } from 'lucide-react';
 import PortalLayout from '@/components/portal/PortalLayout';
+import {
+  calcularDiasRestantes,
+  calcularFechaExpiracion,
+  isPaqueteActivo,
+} from '@/utils/packageUtils';
 
 function formatPrice(price) {
   if (price == null) return '$0.00';
@@ -28,24 +33,6 @@ function formatDate(iso) {
   } catch {
     return '—';
   }
-}
-
-function calcDiasRestantes(fechaAsignacion) {
-  if (!fechaAsignacion) return 0;
-  const fecha = new Date(fechaAsignacion);
-  if (isNaN(fecha.getTime())) return 0;
-  const diffTime = new Date() - fecha;
-  const diasTranscurridos = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-  return 30 - diasTranscurridos;
-}
-
-function calcFechaExpiracion(fechaAsignacion) {
-  if (!fechaAsignacion) return null;
-  const fecha = new Date(fechaAsignacion);
-  if (isNaN(fecha.getTime())) return null;
-  const exp = new Date(fecha);
-  exp.setDate(exp.getDate() + 30);
-  return exp;
 }
 
 function PaymentBadge({ compra }) {
@@ -101,8 +88,8 @@ function ProductosContent() {
     load();
   }, []);
 
-  const activePaquetes  = misPaquetes.filter(p => p.activo && calcDiasRestantes(p.fechaAsignacion) > 0);
-  const historyPaquetes = misPaquetes.filter(p => !p.activo || calcDiasRestantes(p.fechaAsignacion) <= 0);
+  const activePaquetes  = misPaquetes.filter(p => isPaqueteActivo(p));
+  const historyPaquetes = misPaquetes.filter(p => !isPaqueteActivo(p));
 
   const filteredProductos = misProductos.filter(p => {
     if (!search) return true;
@@ -237,8 +224,8 @@ function ProductosContent() {
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {activePaquetes.map(pkg => {
-                      const dias    = calcDiasRestantes(pkg.fechaAsignacion);
-                      const expDate = calcFechaExpiracion(pkg.fechaAsignacion);
+                      const dias    = calcularDiasRestantes(pkg.fechaAsignacion, pkg.validityDays);
+                      const expDate = calcularFechaExpiracion(pkg.fechaAsignacion, pkg.validityDays);
                       const sesUsadas = pkg.sessionsTaken || 0;
                       const sesTotal  = pkg.numeroServicios || 0;
                       const pct = sesTotal > 0 ? Math.round((sesUsadas / sesTotal) * 100) : 0;
@@ -258,8 +245,8 @@ function ProductosContent() {
                                   <span className="text-[10px] font-black text-science-400 uppercase tracking-widest">{pkg.tipo || 'Plan Personalizado'}</span>
                                 </div>
                               </div>
-                              <div className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${dias <= 3 ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-science-50 text-primary border border-science-100'}`}>
-                                {dias} días
+                              <div className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${dias !== null && dias <= 3 ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-science-50 text-primary border border-science-100'}`}>
+                                {dias === null ? 'Sin vencimiento' : `${dias} ${dias === 1 ? 'día' : 'días'}`}
                               </div>
                             </div>
                             <div className="grid grid-cols-2 gap-4">
@@ -269,7 +256,7 @@ function ProductosContent() {
                               </div>
                               <div className="bg-science-50/50 p-4 rounded-2xl border border-science-100/50">
                                 <p className="text-[10px] font-black text-science-300 uppercase tracking-widest mb-1">Expira</p>
-                                <p className="text-sm font-black text-science-800">{expDate ? formatDate(expDate.toISOString()) : '—'}</p>
+                                <p className="text-sm font-black text-science-800">{expDate ? formatDate(expDate.toISOString()) : 'Sin vencimiento'}</p>
                               </div>
                             </div>
                           </div>

@@ -1,232 +1,200 @@
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, createUserWithEmailAndPassword, updateProfile, signOut } from 'firebase/auth';
-import { getFirestore, doc, setDoc, serverTimestamp } from 'firebase/firestore';
+/**
+ * Endpoint: POST /api/crear-usuario (flujo exclusivo de /configuracion para cuentas administrativas/usuarios)
+ * - Protegido con `configuracion.users.manage` + restricción MASTER para delegar permisos vía rol.
+ * - Usa exclusivamente Firebase Admin SDK (nunca Web SDK secundario ni auto-login).
+ * - NUNCA otorga privilegios MASTER (un `admin` creado aquí recibe la plantilla `administrador_operativo`).
+ * - Incluye compensación si falla la escritura en Firestore.
+ */
 
-const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+import { admin, adminAuth, adminDb } from '../../core/firebase/admin.js';
+import { requirePermission } from '../../../lib/server/requirePermission.js';
+import { getTemplatePermissions } from '../../../lib/permissions/templates.js';
+import {
+  deriveLegacyFinanzasRole,
+  validatePermissionDelegation,
+} from '../../../lib/permissions/resolver.js';
+import { validateCustomPassword } from '../../../lib/permissions/passwordValidation.js';
+
+const ROLE_TO_TEMPLATE = {
+  admin: 'administrador_operativo',
+  coach: 'coach',
+  staff: 'coach',
+  medico: 'personal_clinico',
+  personal: 'recepcion',
+  asistente: 'recepcion',
+  invitado: 'solo_lectura',
 };
 
-function getSecondaryFirebaseApp() {
-  const appName = 'user-creator-app';
-  const existingApp = getApps().find((app) => app.name === appName);
-  if (existingApp) {
-    return existingApp;
-  }
-  return initializeApp(firebaseConfig, appName);
-}
+export function createCrearUsuarioHandler(deps = {}) {
+  const getAdminAuth = () => deps.adminAuth || adminAuth;
+  const getAdminDb = () => deps.adminDb || adminDb;
+  const checkPermission = deps.requirePermission || requirePermission;
+  const serverTimestamp = () =>
+    deps.serverTimestamp
+      ? deps.serverTimestamp()
+      : admin.firestore.FieldValue.serverTimestamp();
 
-export default async function handler(req, res) {
-  // Solo permitir POST
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
-
-  try {
-    const { nombre, email, password, rol } = req.body;
-
-    // Validar campos requeridos
-    if (!nombre || !email || !password || !rol) {
-      return res.status(400).json({ 
-        error: 'Faltan campos requeridos: nombre, email, password, rol' 
-      });
+  return async function handler(req, res) {
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    // Validar rol válido
-    const rolesValidos = ['admin', 'coach', 'staff', 'medico', 'personal', 'asistente', 'invitado'];
-    if (!rolesValidos.includes(rol)) {
-      return res.status(400).json({ 
-        error: `Rol inválido. Los roles válidos son: ${rolesValidos.join(', ')}` 
-      });
+    const actor = await checkPermission(req, res, 'configuracion.users.manage');
+    if (!actor) return;
+
+    const authSvc = getAdminAuth();
+    const dbSvc = getAdminDb();
+
+    if (!authSvc || !dbSvc) {
+      return res.status(500).json({ error: 'Firebase Admin SDK no disponible en el servidor.' });
     }
 
-    // Validar formato de email
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({ error: 'Formato de email inválido' });
-    }
+    try {
+      const body = req.body || {};
 
-    // Validar longitud de contraseña
-    if (password.length < 6) {
-      return res.status(400).json({ 
-        error: 'La contraseña debe tener al menos 6 caracteres' 
-      });
-    }
-
-    // Comprobar si existen credenciales completas de Firebase Admin
-    if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
-      const admin = (await import('firebase-admin')).default;
-      if (!admin.apps.length) {
-        admin.initializeApp({
-          credential: admin.credential.cert({
-            projectId: process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-            clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-            privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-          }),
+      if (body.isMaster === true) {
+        return res.status(403).json({
+          error: 'No está permitido crear cuentas MASTER desde este endpoint.',
         });
       }
-      const adminAuth = admin.auth();
-      const adminDb = admin.firestore();
 
-      const userRecord = await adminAuth.createUser({
-        email,
+      const { nombre, email, password, rol } = body;
+
+      if (!nombre || !email || !password || !rol) {
+        return res.status(400).json({
+          error: 'Faltan campos requeridos: nombre, email, password, rol',
+        });
+      }
+
+      const rolesValidos = Object.keys(ROLE_TO_TEMPLATE);
+      if (!rolesValidos.includes(rol)) {
+        return res.status(400).json({
+          error: `Rol inválido. Los roles válidos son: ${rolesValidos.join(', ')}`,
+        });
+      }
+
+      // Solo una cuenta MASTER puede crear usuarios con permisos heredados vía rol en /configuracion
+      if (actor.isMaster !== true) {
+        return res.status(403).json({
+          error: 'Solo una cuenta MASTER puede crear cuentas y asignar roles con permisos desde Configuración.',
+        });
+      }
+
+      const cleanEmail = String(email).trim().toLowerCase();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Formato de email inválido' });
+      }
+
+      const passwordCheck = validateCustomPassword(password, null, cleanEmail);
+      if (!passwordCheck.valid) {
+        return res.status(400).json({ error: passwordCheck.errors[0] });
+      }
+
+      const templateId = ROLE_TO_TEMPLATE[rol];
+      const initialPermissions = getTemplatePermissions(templateId);
+
+      const delegation = validatePermissionDelegation({
+        actorIsMaster: actor.isMaster,
+        actorUid: actor.uid,
+        targetUid: null,
+        actorPermissions: actor.permissions,
+        previousPermissions: {},
+        nextPermissions: initialPermissions,
+        requireMasterOnly: true,
+      });
+      if (!delegation.allowed) {
+        return res.status(403).json({ error: delegation.reason });
+      }
+
+      const hasFinanzas = Object.keys(initialPermissions).some((k) => k.startsWith('finanzas.'));
+      const nowIso = new Date().toISOString();
+
+      const userRecord = await authSvc.createUser({
+        email: cleanEmail,
         password,
-        displayName: nombre,
+        displayName: String(nombre).trim(),
         emailVerified: false,
       });
 
-      const financialRole = rol === 'admin' ? 'administrativo' : (['coach', 'staff', 'medico'].includes(rol) ? 'operativo' : 'personal');
-      const isSuperAdmin = rol === 'admin';
+      try {
+        await authSvc.setCustomUserClaims(userRecord.uid, {
+          isMaster: false,
+          permissionModelVersion: 2,
+        });
 
-      const userData = {
-        uid: userRecord.uid,
-        nombre,
-        email,
-        rol,
-        role: financialRole,
-        sistema: 'eliseos_core',
-        sistemas: isSuperAdmin ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'],
-        fechaCreacion: admin.firestore.FieldValue.serverTimestamp(),
-        activo: true,
-        creadoPor: req.body.adminEmail || 'admin',
-      };
+        const userData = {
+          uid: userRecord.uid,
+          nombre: String(nombre).trim(),
+          email: cleanEmail,
+          rol,
+          role: deriveLegacyFinanzasRole(initialPermissions),
+          sistema: 'eliseos_core',
+          sistemas: hasFinanzas ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'],
+          activo: true,
+          isMaster: false,
+          permissionModelVersion: 2,
+          permissionTemplate: templateId,
+          permissions: initialPermissions,
+          creadoPor: actor.email,
+          creadoPorUid: actor.uid,
+          fechaCreacion: serverTimestamp(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
 
-      await adminDb.collection('users').doc(userRecord.uid).set(userData);
+        await dbSvc.collection('users').doc(userRecord.uid).set(userData);
+
+        await dbSvc.collection('permissionAuditLogs').add({
+          action: 'user_created_from_configuracion',
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          targetUid: userRecord.uid,
+          newTemplate: templateId,
+          newPermissions: initialPermissions,
+          timestamp: nowIso,
+        });
+      } catch (firestoreErr) {
+        try {
+          await authSvc.deleteUser(userRecord.uid);
+        } catch (rollbackErr) {
+          console.error('[api/crear-usuario] Error en rollback:', rollbackErr?.code || rollbackErr?.message);
+        }
+        throw firestoreErr;
+      }
 
       return res.status(201).json({
         success: true,
         message: 'Usuario creado exitosamente',
         usuario: {
           uid: userRecord.uid,
-          nombre,
-          email,
+          nombre: String(nombre).trim(),
+          email: cleanEmail,
           rol,
+          isMaster: false,
+          permissionTemplate: templateId,
         },
       });
-    }
+    } catch (error) {
+      console.error('[api/crear-usuario] Error:', error?.code || error?.message);
 
-    // Modo cliente secundario seguro (no requiere service account JSON)
-    const secondaryApp = getSecondaryFirebaseApp();
-    const secondaryAuth = getAuth(secondaryApp);
-    const secondaryDb = getFirestore(secondaryApp);
-
-    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
-    const createdUser = userCredential.user;
-
-    await updateProfile(createdUser, { displayName: nombre });
-
-    const financialRole = rol === 'admin' ? 'administrativo' : (['coach', 'staff', 'medico'].includes(rol) ? 'operativo' : 'personal');
-    const isSuperAdmin = rol === 'admin';
-
-    const userData = {
-      uid: createdUser.uid,
-      nombre,
-      email,
-      rol,
-      role: financialRole,
-      sistema: 'eliseos_core',
-      sistemas: isSuperAdmin ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'],
-      fechaCreacion: new Date().toISOString(),
-      activo: true,
-      creadoPor: req.body.adminEmail || 'admin',
-    };
-
-    await setDoc(doc(secondaryDb, 'users', createdUser.uid), userData);
-
-    // Cerrar sesión en la instancia secundaria para mantener aislamiento
-    await signOut(secondaryAuth);
-
-    return res.status(201).json({
-      success: true,
-      message: 'Usuario creado exitosamente',
-      usuario: {
-        uid: createdUser.uid,
-        nombre,
-        email,
-        rol,
-      },
-    });
-
-  } catch (error) {
-    console.error('Error al crear usuario:', error);
-
-    // Manejar errores específicos de Firebase
-    if (error.code === 'auth/email-already-in-use' || error.code === 'auth/email-already-exists') {
-      // Comprobar si el usuario existe en Firestore
-      try {
-        const secondaryApp = getSecondaryFirebaseApp();
-        const secondaryDb = getFirestore(secondaryApp);
-        const { getDocs, query, collection, where } = await import('firebase/firestore');
-        const usersSnap = await getDocs(query(collection(secondaryDb, 'users'), where('email', '==', email)));
-
-        if (usersSnap.empty) {
-          // El usuario existe en Auth pero quedó huérfano en Firestore (se eliminó previamente)
-          try {
-            const secondaryAuth = getAuth(secondaryApp);
-            const cred = await signInWithEmailAndPassword(secondaryAuth, email, password);
-            const user = cred.user;
-            await updateProfile(user, { displayName: nombre });
-
-            const financialRole = rol === 'admin' ? 'administrativo' : (['coach', 'staff', 'medico'].includes(rol) ? 'operativo' : 'personal');
-            const isSuperAdmin = rol === 'admin';
-
-            const userData = {
-              uid: user.uid,
-              nombre,
-              email,
-              rol,
-              role: financialRole,
-              sistema: 'eliseos_core',
-              sistemas: isSuperAdmin ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'],
-              fechaCreacion: new Date().toISOString(),
-              activo: true,
-              creadoPor: req.body.adminEmail || 'admin',
-            };
-
-            await setDoc(doc(secondaryDb, 'users', user.uid), userData);
-            await signOut(secondaryAuth);
-
-            return res.status(201).json({
-              success: true,
-              message: 'Usuario reactivado y registrado exitosamente',
-              usuario: {
-                uid: user.uid,
-                nombre,
-                email,
-                rol,
-              },
-            });
-          } catch (loginErr) {
-            console.warn('Usuario huérfano con contraseña diferente:', loginErr.message);
-          }
-        }
-      } catch (checkErr) {
-        console.warn('Error al verificar usuario huérfano:', checkErr);
+      if (error.code === 'auth/email-already-exists' || error.code === 'auth/email-already-in-use') {
+        return res.status(409).json({
+          error: 'Ya existe un usuario con este email',
+        });
+      }
+      if (error.code === 'auth/invalid-email') {
+        return res.status(400).json({ error: 'El formato del email es inválido' });
+      }
+      if (error.code === 'auth/invalid-password' || error.code === 'auth/weak-password') {
+        return res.status(400).json({ error: 'La contraseña no cumple los requisitos mínimos.' });
       }
 
-      return res.status(409).json({ 
-        error: 'Ya existe un usuario con este email' 
+      return res.status(500).json({
+        error: 'Error interno del servidor al crear usuario',
       });
     }
-
-    if (error.code === 'auth/invalid-email') {
-      return res.status(400).json({ 
-        error: 'El formato del email es inválido' 
-      });
-    }
-
-    if (error.code === 'auth/weak-password' || error.code === 'auth/invalid-password') {
-      return res.status(400).json({ 
-        error: 'La contraseña debe tener al menos 6 caracteres' 
-      });
-    }
-
-    return res.status(500).json({ 
-      error: error.message || 'Error interno del servidor al crear usuario' 
-    });
-  }
+  };
 }
+
+export default createCrearUsuarioHandler();

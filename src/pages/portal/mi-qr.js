@@ -208,7 +208,7 @@ function MiQrContent() {
               {[
                 { 
                   title: 'Identificación', 
-                  desc: 'Muestra este código al llegar a cualquiera de nuestras sedes para registrar tu entrada.',
+                  desc: 'Muestra este código al llegar al gimnasio para registrar tu entrada.',
                   icon: Smartphone
                 },
                 { 

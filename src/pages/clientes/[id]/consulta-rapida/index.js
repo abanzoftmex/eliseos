@@ -660,7 +660,16 @@ export default function ConsultaRapidaPage() {
 }
 
 export async function getServerSideProps(context) {
+    const { requirePageAuth } = await import('../../../../../lib/server/requirePageAuth');
+    const auth = await requirePageAuth(context, { permission: 'clientes.clinical.view' });
+    if (!auth.authorized) {
+        return auth.result;
+    }
+
     return {
-        props: {},
+        props: {
+            requireAuth: true,
+            requiredPermission: 'clientes.clinical.view',
+        },
     };
 }

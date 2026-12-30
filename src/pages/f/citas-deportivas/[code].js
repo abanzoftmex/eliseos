@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../../../lib/firebase';
 import FMSForm from '../../../components/FMSForm';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
@@ -22,9 +20,8 @@ const EvaluacionDeportivaPublicaPage = () => {
   // Siempre en modo solo lectura
   const isViewMode = true;
   
-  // ID de la consulta (se obtiene del shortener)
-  const [consultaId, setConsultaId] = useState(null);
-  const [clienteId, setClienteId] = useState(null);
+  // Estado de carga de la consulta mediada por servidor
+  const [consultaLoaded, setConsultaLoaded] = useState(false);
 
   // Estados principales
   const [isLoading, setIsLoading] = useState(false);
@@ -1052,58 +1049,44 @@ const EvaluacionDeportivaPublicaPage = () => {
 
   const resolveAndLoadData = async () => {
     setLoadingData(true);
+    setError(null);
     try {
-      // Resolver el código corto para obtener consultaId
-      const response = await fetch(`/api/s/${code}`);
+      const response = await fetch(`/api/s/${encodeURIComponent(code)}`);
       if (!response.ok) {
-        console.error('Código no encontrado');
+        const errPayload = await response.json().catch(() => ({}));
+        setError(errPayload.error || 'Enlace no encontrado, expirado o revocado.');
+        setConsultaLoaded(false);
         setLoadingData(false);
         return;
       }
-      
-      const { consultaId: resolvedConsultaId } = await response.json();
-      setConsultaId(resolvedConsultaId);
-      
-      // Cargar la consulta
-      const consultaDoc = await getDoc(doc(db, 'consultas', resolvedConsultaId));
-      if (!consultaDoc.exists()) {
-        console.error('Consulta no encontrada');
-        setLoadingData(false);
-        return;
-      }
-      
-      const consultaData = consultaDoc.data();
-      let normalizedAnswers = normalizeNeuroTestData(consultaData.answers || {});
+
+      const payload = await response.json();
+      let normalizedAnswers = normalizeNeuroTestData(payload?.consulta?.answers || {});
       normalizedAnswers = normalizeFMSData(normalizedAnswers);
-      setClienteId(consultaData.clienteId);
-      
-      // Cargar información del cliente
-      let clienteData = null;
-      if (consultaData.clienteId) {
-        const clienteDoc = await getDoc(doc(db, 'clientes', consultaData.clienteId));
-        if (clienteDoc.exists()) {
-          clienteData = clienteDoc.data();
-          setCliente(clienteData);
-        }
-      }
-      
-      // MERGE con el estado inicial para preservar valores por defecto
+
+      const paciente = payload?.paciente || {};
+      const clienteData = {
+        nombre: paciente.nombreDisplay || 'Atleta',
+        apellidos: '',
+        foto: paciente.foto || null,
+      };
+      setCliente(clienteData);
+
       setFormData(prev => {
         const mergedData = {
           ...prev,
           ...normalizedAnswers,
           nombres: normalizedAnswers.nombres || clienteData?.nombre || '',
-          apellidoPaterno: normalizedAnswers.apellidoPaterno || clienteData?.apellidos?.split(' ')[0] || '',
-          apellidoMaterno: normalizedAnswers.apellidoMaterno || clienteData?.apellidos?.split(' ')[1] || '',
-          fechaNacimiento: normalizedAnswers.fechaNacimiento || clienteData?.fechaNacimiento || '',
-          genero: normalizedAnswers.genero || clienteData?.genero || '',
-          contacto: normalizedAnswers.contacto || clienteData?.telefono || '',
+          apellidoPaterno: normalizedAnswers.apellidoPaterno || '',
+          apellidoMaterno: normalizedAnswers.apellidoMaterno || '',
         };
         return mergedData;
       });
-      
-    } catch (error) {
-      console.error('Error loading data:', error);
+      setConsultaLoaded(true);
+    } catch (loadErr) {
+      console.error('Error loading shared sports assessment:', loadErr);
+      setError('No pudimos cargar la información de esta consulta.');
+      setConsultaLoaded(false);
     } finally {
       setLoadingData(false);
     }
@@ -1277,7 +1260,7 @@ const EvaluacionDeportivaPublicaPage = () => {
     );
   }
 
-  if (!consultaId || error) {
+  if (!consultaLoaded || error) {
     return (
       <>
         <Head>

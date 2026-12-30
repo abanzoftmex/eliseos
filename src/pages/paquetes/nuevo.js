@@ -5,8 +5,8 @@ import Image from 'next/image';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faSave, faUpload, faPlus, faTimes, faBox, faMapMarkerAlt } from '@fortawesome/free-solid-svg-icons';
 import Layout from '../../components/layout/Layout';
-import useSucursalStore from '../../store/sucursalStore';
 import { createPackage, uploadPackageImage } from '../../../lib/firebase/packagesService';
+import { confirmDialog } from '../../utils/dialogs';
 
 function NuevoPaquetePage() {
   const router = useRouter();
@@ -16,8 +16,6 @@ function NuevoPaquetePage() {
   const [discounts, setDiscounts] = useState([]);
   const [newDiscount, setNewDiscount] = useState({ name: '', percentage: '' });
   const [message, setMessage] = useState({ type: '', text: '' });
-  const [showSucursalesDropdown, setShowSucursalesDropdown] = useState(false);
-  const sucursales = useSucursalStore((state) => state.sucursales);
 
   const {
     register,
@@ -36,32 +34,11 @@ function NuevoPaquetePage() {
       price: '',
       sessions: '',
       validityDays: '',
-      imageUrl: '',
-      sucursales: []
+      imageUrl: ''
     }
   });
 
   const watchedPrice = watch('price');
-  const watchedSucursales = watch('sucursales');
-
-  const toggleSucursal = (sucursalId) => {
-    const currentSucursales = watchedSucursales || [];
-    const isSelected = currentSucursales.includes(sucursalId);
-
-    if (isSelected) {
-      setValue('sucursales', currentSucursales.filter(id => id !== sucursalId));
-    } else {
-      setValue('sucursales', [...currentSucursales, sucursalId]);
-    }
-  };
-
-  const getSucursalesText = () => {
-    const currentSucursales = watchedSucursales || [];
-    const selectedList = sucursales.filter(s => currentSucursales.includes(s.id));
-    if (selectedList.length === 0) return 'Todas las sucursales (Global)';
-    if (selectedList.length === 1) return selectedList[0].name;
-    return `${selectedList.length} sucursales seleccionadas`;
-  };
 
   const showMessage = (type, text) => {
     setMessage({ type, text });
@@ -118,8 +95,14 @@ function NuevoPaquetePage() {
   };
 
   const onSubmit = async (data) => {
-    if (discounts.length === 0 && !window.confirm('¿Quieres crear el paquete sin descuentos?')) {
-      return;
+    if (discounts.length === 0) {
+      const confirmed = await confirmDialog({
+        title: '¿Crear paquete sin descuentos?',
+        description: 'No has agregado descuentos a este paquete. ¿Deseas continuar?',
+        confirmText: 'Crear paquete',
+        variant: 'default',
+      });
+      if (!confirmed) return;
     }
 
     setIsSubmitting(true);
@@ -129,8 +112,7 @@ function NuevoPaquetePage() {
         price: data.price ? parseFloat(data.price) : null,
         sessions: data.sessions ? parseInt(data.sessions, 10) : null,
         validityDays: data.validityDays ? parseInt(data.validityDays, 10) : null,
-        discounts,
-        sucursales: data.sucursales || []
+        discounts
       };
 
       const result = await createPackage(packageData);
@@ -151,8 +133,15 @@ function NuevoPaquetePage() {
     }
   };
 
-  const handleCancel = () => {
-    if (window.confirm('¿Estás seguro de que quieres cancelar? Se perderán todos los datos.')) {
+  const handleCancel = async () => {
+    const confirmed = await confirmDialog({
+      title: '¿Cancelar creación?',
+      description: 'Se perderán todos los datos ingresados.',
+      confirmText: 'Sí, cancelar',
+      cancelText: 'Seguir editando',
+      variant: 'warning',
+    });
+    if (confirmed) {
       router.push('/paquetes');
     }
   };
@@ -360,68 +349,6 @@ function NuevoPaquetePage() {
                     )}
                     <p className="text-xs text-gray-500 mt-1">
                       Si no se especifica, el plan no tendrá fecha de expiración
-                    </p>
-                  </div>
-
-                  {/* Sucursales */}
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-2">
-                      Disponibilidad por Sucursal
-                    </label>
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setShowSucursalesDropdown(!showSucursalesDropdown)}
-                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 text-left flex items-center justify-between bg-white hover:bg-gray-50 transition-colors"
-                      >
-                        <span className="flex items-center gap-2 text-gray-700 truncate">
-                          <FontAwesomeIcon icon={faMapMarkerAlt} className="text-cyan-600 flex-shrink-0" />
-                          <span className="truncate">{getSucursalesText()}</span>
-                        </span>
-                        <svg
-                          className={`w-5 h-5 text-gray-400 transition-transform flex-shrink-0 ${showSucursalesDropdown ? 'transform rotate-180' : ''}`}
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </button>
-
-                      {showSucursalesDropdown && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-10"
-                            onClick={() => setShowSucursalesDropdown(false)}
-                          />
-                          <div className="absolute z-20 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-auto">
-                            <div className="py-1">
-                              {sucursales.map((sucursal) => {
-                                const isSelected = (watchedSucursales || []).includes(sucursal.id);
-                                return (
-                                  <label
-                                    key={sucursal.id}
-                                    className="flex items-center px-4 py-3 hover:bg-cyan-50 cursor-pointer transition-colors border-b border-gray-100 last:border-0"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={isSelected}
-                                      onChange={() => toggleSucursal(sucursal.id)}
-                                      className="w-4 h-4 text-cyan-600 border-gray-300 rounded focus:ring-cyan-500"
-                                    />
-                                    <span className="ml-3 text-sm text-gray-700">
-                                      {sucursal.name}
-                                    </span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-500 mt-2">
-                      Si no seleccionas ninguna, estará disponible en todas (Global).
                     </p>
                   </div>
                 </div>

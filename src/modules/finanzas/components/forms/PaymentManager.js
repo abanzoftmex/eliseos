@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from "react";
 import { paymentService } from "../../lib/services/paymentService";
 import { useAuth } from "../../context/AuthContext";
 import FileUpload from "../ui/FileUpload";
-import Toast from "../ui/Toast";
-import { sendEmailWithRateLimit } from "../../lib/utils";
+import { notify } from "@/utils/toast";
+import { sendFinancialNotification } from "../../lib/utils";
+import { confirmDialog } from "@/utils/dialogs";
 
 const PaymentManager = ({
   transactionId,
@@ -21,25 +22,32 @@ const PaymentManager = ({
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [toast, setToast] = useState(null);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [lastCreatedPayment, setLastCreatedPayment] = useState(null);
   const [emailSending, setEmailSending] = useState(false);
   const [emailError, setEmailError] = useState("");
+  const [sentReceiptKeys, setSentReceiptKeys] = useState({});
   const providerContacts = Array.isArray(provider?.contacts)
     ? provider.contacts
     : [];
-  const providerContactEmails = providerContacts
-    .map((c, idx) => ({
-      index: idx,
-      name: c.name || `Contacto ${idx + 1}`,
-      email: c.email || "",
-    }))
-    .filter((c) => c.email && c.email.includes("@"));
+  const providerContactEmails = [
+    ...(provider?.email && String(provider.email).includes("@")
+      ? [{ index: -1, name: provider.name || "Correo principal del proveedor", email: String(provider.email).trim() }]
+      : []),
+    ...providerContacts
+      .map((c, idx) => ({
+        index: idx,
+        name: c.name || `Contacto ${idx + 1}`,
+        email: String(c.email || "").trim(),
+      }))
+      .filter((c) => c.email && c.email.includes("@")),
+  ].filter(
+    (item, idx, arr) =>
+      arr.findIndex((other) => other.email.toLowerCase() === item.email.toLowerCase()) === idx
+  );
   const [emailForm, setEmailForm] = useState({
-    to: "",
+    to: providerContactEmails.length > 0 ? providerContactEmails[0].email : "",
     selectedContactIndex: providerContactEmails.length > 0 ? 0 : null,
-    useOther: providerContactEmails.length === 0,
     includeReceiptLinks: true,
   });
 
@@ -60,10 +68,7 @@ const PaymentManager = ({
       setPayments(summary.payments);
     } catch (error) {
       console.error("Error loading payment data:", error);
-      setToast({
-        type: "error",
-        message: "Error al cargar los datos de pagos",
-      });
+      notify.error("Error al cargar los datos de pagos");
     } finally {
       setLoading(false);
     }
@@ -293,10 +298,7 @@ const PaymentManager = ({
         onPaymentUpdate();
       }
 
-      setToast({
-        type: "success",
-        message: "Pago registrado exitosamente",
-      });
+      notify.success("Pago registrado exitosamente");
 
       // Prepare email modal with defaults
       setLastCreatedPayment(created);
@@ -304,7 +306,6 @@ const PaymentManager = ({
       setEmailForm((prev) => ({
         ...prev,
         selectedContactIndex: providerContactEmails.length > 0 ? 0 : null,
-        useOther: providerContactEmails.length === 0,
         to:
           providerContactEmails.length > 0
             ? providerContactEmails[0].email
@@ -314,10 +315,7 @@ const PaymentManager = ({
       setShowEmailModal(true);
     } catch (error) {
       console.error("Error creating payment:", error);
-      setToast({
-        type: "error",
-        message: error.message || "Error al registrar el pago",
-      });
+      notify.error(error.message || "Error al registrar el pago");
     } finally {
       setSubmitting(false);
     }
@@ -325,7 +323,13 @@ const PaymentManager = ({
 
   // Delete payment
   const handleDeletePayment = async (paymentId) => {
-    if (!confirm("¿Estás seguro de que deseas eliminar este pago?")) {
+    const confirmed = await confirmDialog({
+      title: "¿Eliminar pago?",
+      description: "¿Estás seguro de que deseas eliminar este pago?",
+      confirmText: "Eliminar",
+      variant: "destructive",
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -337,16 +341,10 @@ const PaymentManager = ({
         onPaymentUpdate();
       }
 
-      setToast({
-        type: "success",
-        message: "Pago eliminado exitosamente",
-      });
+      notify.success("Pago eliminado exitosamente");
     } catch (error) {
       console.error("Error deleting payment:", error);
-      setToast({
-        type: "error",
-        message: error.message || "Error al eliminar el pago",
-      });
+      notify.error(error.message || "Error al eliminar el pago");
     }
   };
 
@@ -691,15 +689,6 @@ const PaymentManager = ({
         </div>
       )}
 
-      {/* Toast Notifications */}
-      {toast && (
-        <Toast
-          type={toast.type}
-          message={toast.message}
-          onClose={() => setToast(null)}
-        />
-      )}
-
       {/* Send Receipt Modal */}
       {showEmailModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50">
@@ -750,37 +739,22 @@ const PaymentManager = ({
                 </div>
               )}
 
-              {providerContactEmails.length > 0 && (
+              {providerContactEmails.length > 0 ? (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Enviar a contacto
+                    Enviar a contacto verificado del proveedor
                   </label>
                   <select
                     className="w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-cyan-500 focus:border-blue-500"
-                    value={
-                      emailForm.useOther
-                        ? "other"
-                        : String(emailForm.selectedContactIndex)
-                    }
+                    value={String(emailForm.selectedContactIndex ?? 0)}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === "other") {
-                        setEmailForm((prev) => ({
-                          ...prev,
-                          useOther: true,
-                          selectedContactIndex: null,
-                          to: "",
-                        }));
-                      } else {
-                        const idx = parseInt(val, 10);
-                        const sel = providerContactEmails[idx];
-                        setEmailForm((prev) => ({
-                          ...prev,
-                          useOther: false,
-                          selectedContactIndex: idx,
-                          to: sel?.email || "",
-                        }));
-                      }
+                      const idx = parseInt(e.target.value, 10);
+                      const sel = providerContactEmails[idx];
+                      setEmailForm((prev) => ({
+                        ...prev,
+                        selectedContactIndex: idx,
+                        to: sel?.email || "",
+                      }));
                       setEmailError("");
                     }}
                     disabled={emailSending}
@@ -790,31 +764,14 @@ const PaymentManager = ({
                         {c.name} — {c.email}
                       </option>
                     ))}
-                    <option value="other">Otro correo…</option>
                   </select>
-                </div>
-              )}
-
-              {/* Manual email input */}
-              {(emailForm.useOther || providerContactEmails.length === 0) && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Correo del destinatario
-                  </label>
-                  <input
-                    type="email"
-                    className={`w-full px-3 py-2 border rounded-md focus:ring-2 focus:ring-cyan-500 focus:border-blue-500 ${emailError ? "border-red-300" : "border-gray-300"}`}
-                    placeholder="correo@cliente.com"
-                    value={emailForm.to}
-                    onChange={(e) => {
-                      setEmailForm((prev) => ({ ...prev, to: e.target.value }));
-                      setEmailError("");
-                    }}
-                    disabled={emailSending}
-                  />
                   {emailError && (
                     <p className="mt-1 text-sm text-red-600">{emailError}</p>
                   )}
+                </div>
+              ) : (
+                <div className="bg-amber-50 border border-amber-200 rounded-md p-3 text-sm text-amber-800">
+                  Este proveedor no tiene correos verificados registrados. Agrega un correo de contacto en la ficha del proveedor para enviar comprobantes.
                 </div>
               )}
 
@@ -886,123 +843,41 @@ const PaymentManager = ({
                 type="button"
                 className="px-4 py-2 text-sm font-medium text-white bg-primary border border-transparent rounded-md hover:bg-cyan-700 focus:ring-2 focus:ring-cyan-500 disabled:opacity-50 flex items-center"
                 onClick={async () => {
-                  // Validate email
                   const email = String(emailForm.to || "").trim();
                   const isValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
                   if (!isValid) {
-                    setEmailError("Ingresa un correo válido");
+                    setEmailError("Selecciona un correo verificado del proveedor");
+                    return;
+                  }
+                  if (!transaction?.id || !lastCreatedPayment?.id) {
+                    setEmailError("No se encontró el registro del pago para enviar el comprobante");
                     return;
                   }
                   try {
                     setEmailSending(true);
                     setEmailError("");
-                    const amount = lastCreatedPayment?.amount || 0;
-                    const date = lastCreatedPayment?.date
-                      ? new Date(lastCreatedPayment.date).toLocaleDateString(
-                          "es-MX"
-                        )
-                      : new Date().toLocaleDateString("es-MX");
-                    const txId = transaction?.id;
-                    
-                    // Obtener información del concepto si está disponible
-                    let conceptName = "N/A";
-                    if (transaction?.conceptId) {
-                      try {
-                        const conceptResponse = await fetch(`/api/concepts/${transaction.conceptId}`);
-                        if (conceptResponse.ok) {
-                          const conceptData = await conceptResponse.json();
-                          conceptName = conceptData.name || "N/A";
-                        }
-                      } catch (err) {
-                        console.error("Error fetching concept:", err);
-                      }
-                    }
-                    
-                    // Calcular saldo restante
-                    const totalAmount = transaction?.amount || 0;
-                    const totalPaid = paymentSummary?.totalPaid || amount;
-                    const remainingBalance = totalAmount - totalPaid;
-                    
-                    // Obtener información del proveedor
-                    let providerDetails = "";
-                    if (provider) {
-                      providerDetails = `
-                        <li>
-                          <strong>Proveedor:</strong> ${provider.name || "N/A"}
-                          ${provider.rfc ? `<br>RFC: ${provider.rfc}` : ""}
-                        </li>
-                      `;
-                      
-                      // Añadir información de cuenta bancaria si está disponible
-                      if (provider.bankAccounts && provider.bankAccounts.length > 0) {
-                        const primaryAccount = provider.bankAccounts[0];
-                        providerDetails += `
-                          <li>
-                            <strong>Cuenta bancaria:</strong>
-                            <ul>
-                              <li>Banco: ${primaryAccount.bank || 'N/A'}</li>
-                              <li>Cuenta: ${primaryAccount.accountNumber || 'N/A'}</li>
-                              <li>CLABE: ${primaryAccount.clabe || 'N/A'}</li>
-                            </ul>
-                          </li>
-                        `;
-                      }
-                    }
-                    
-                    // Importar el template de correo
-                    const { createEmailTemplate, createPaymentReceiptContent } = await import('../../lib/emailTemplates');
-                    
-                    const subject = `Comprobante de pago - ${conceptName}${txId ? ` - #${String(txId).slice(-8)}` : ""}`;
-                    const detailUrl = txId
-                      ? `${window.location.origin}/admin/transacciones/detalle/${txId}`
-                      : null;
-                    const attachments = lastCreatedPayment?.attachments || [];
-                    const linksHtml =
-                      emailForm.includeReceiptLinks && attachments.length > 0
-                        ? `<div class="data-container">
-                            <h3>Comprobantes adjuntos:</h3>
-                            <ul class="data-list">
-                              ${attachments.map((a) => `<li><a href="${a.fileUrl}">${a.fileName}</a></li>`).join("")}
-                            </ul>
-                          </div>`
-                        : "";
-                    
-                    // Añadir notas si existen
-                    const notesHtml = lastCreatedPayment?.notes
-                      ? `<p><strong>Notas:</strong> ${lastCreatedPayment.notes}</p>`
-                      : "";
-                    
-                    // Crear el contenido del correo usando el template
-                    const emailContent = createPaymentReceiptContent({
-                      amount,
-                      date,
-                      conceptName,
-                      providerDetails,
-                      totalAmount,
-                      totalPaid,
-                      remainingBalance,
-                      txId,
-                      notesHtml,
-                      detailUrl,
-                      linksHtml
+                    const receiptKey = `${lastCreatedPayment.id}:${email.toLowerCase()}`;
+                    const isManualResend = Boolean(sentReceiptKeys[receiptKey]);
+                    await sendFinancialNotification({
+                      template: "payment_receipt",
+                      transactionId: transaction.id,
+                      paymentId: lastCreatedPayment.id,
+                      recipientEmail: email,
+                      includeReceiptLinks: Boolean(emailForm.includeReceiptLinks),
+                      deliveryMode: isManualResend ? "manual_resend" : "auto",
+                      idempotencyKey: `payment_receipt:${transaction.id}:${lastCreatedPayment.id}:${email.toLowerCase()}`,
                     });
-                    
-                    // Aplicar el template completo
-                    const html = createEmailTemplate({
-                      title: 'Comprobante de Pago',
-                      content: emailContent
-                    });
-                    await sendEmailWithRateLimit(email, subject, html);
+                    setSentReceiptKeys((prev) => ({ ...prev, [receiptKey]: true }));
                     setShowEmailModal(false);
-                    setToast({ type: "success", message: "Correo enviado" });
+                    notify.success("Correo enviado");
                   } catch (err) {
                     console.error("Error sending email:", err);
-                    setEmailError("Error al enviar el correo");
+                    setEmailError(err?.message || "Error al enviar el correo");
                   } finally {
                     setEmailSending(false);
                   }
                 }}
-                disabled={emailSending}
+                disabled={emailSending || providerContactEmails.length === 0}
               >
                 {emailSending ? (
                   <>

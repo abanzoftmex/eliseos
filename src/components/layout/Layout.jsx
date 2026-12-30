@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { Toaster } from 'react-hot-toast';
 import Link from 'next/link';
 import { User, ShieldCheck } from 'lucide-react';
 import Sidebar from './Sidebar';
@@ -87,26 +86,6 @@ const Layout = ({
         </div>
 
         <AuthDebug />
-
-        <Toaster
-          position="top-right"
-          reverseOrder={false}
-          toastOptions={{
-            duration: 4000,
-            className: 'glass shadow-2xl border-none text-science-900 font-medium rounded-2xl',
-            style: {
-              background: 'rgba(255, 255, 255, 0.9)',
-              backdropFilter: 'blur(10px)',
-              padding: '16px 24px',
-            },
-            success: {
-              iconTheme: {
-                primary: '#0ea5e9',
-                secondary: '#fff',
-              },
-            },
-          }}
-        />
       </div>
     </>
   );

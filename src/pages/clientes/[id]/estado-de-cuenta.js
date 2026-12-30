@@ -37,6 +37,7 @@ import {
   orderBy,
 } from "firebase/firestore";
 import toast from "react-hot-toast";
+import { inputDialog } from "../../../utils/dialogs";
 import { Activity } from "../../../../lib/domain/activity/entity";
 import { calcularDiasRestantes, calcularFechaExpiracion } from "../../../utils/packageUtils";
 
@@ -605,10 +606,16 @@ function EstadoDeCuentaPage() {
                                       </button>
                                       <button
                                         disabled={processing === abono.id}
-                                        onClick={() => {
-                                          const reason = window.prompt(
-                                            "Motivo del rechazo:",
-                                          );
+                                        onClick={async () => {
+                                          const reason = await inputDialog({
+                                            title: "Rechazar abono",
+                                            description: "Indica el motivo del rechazo para el registro del cliente.",
+                                            label: "Motivo del rechazo",
+                                            placeholder: "Escribe el motivo del rechazo...",
+                                            multiline: true,
+                                            confirmText: "Rechazar",
+                                            variant: "destructive",
+                                          });
                                           if (reason !== null)
                                             handleAction(
                                               act.id,
@@ -756,7 +763,18 @@ function EstadoDeCuentaPage() {
                                     </button>
                                     <button
                                       disabled={processing === abono.id}
-                                      onClick={() => { const reason = window.prompt("Motivo del rechazo:"); if (reason !== null) handleCargoAction(cargo.id, abono.id, "reject", reason); }}
+                                      onClick={async () => {
+                                        const reason = await inputDialog({
+                                          title: "Rechazar abono",
+                                          description: "Indica el motivo del rechazo para el registro del cliente.",
+                                          label: "Motivo del rechazo",
+                                          placeholder: "Escribe el motivo del rechazo...",
+                                          multiline: true,
+                                          confirmText: "Rechazar",
+                                          variant: "destructive",
+                                        });
+                                        if (reason !== null) handleCargoAction(cargo.id, abono.id, "reject", reason);
+                                      }}
                                       className="px-5 py-2.5 bg-white text-red-500 border border-red-100 rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-red-50 transition-all"
                                     >Rechazar</button>
                                   </div>
@@ -827,7 +845,7 @@ function EstadoDeCuentaPage() {
 }
 
 EstadoDeCuentaPage.requireAuth = true;
-EstadoDeCuentaPage.allowedRoles = ["admin", "medico", "asistente"];
+EstadoDeCuentaPage.requiredPermission = "clientes.account.view";
 
 export default function AccountStatementAdminPage() {
   return <EstadoDeCuentaPage />;

@@ -1,35 +1,57 @@
-// src/pages/api/portal-usuarios/pasaporte/index.js
-import { getSessionFromRequest } from '@/lib/portalAuth';
-import { getOrCreatePassport } from '@/lib/firebase/passportService';
-import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { adminDb } from '../../../../core/firebase/admin.js';
+import { requirePortalSession, getMemberById } from '../../../../../lib/portalAuth.js';
+import {
+  getOrCreatePassportAdmin,
+  validatePassportYear,
+} from '../../../../../lib/server/passportAdminService.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createPortalPasaporteHandler(deps = {}) {
+  const getDb = () => deps.adminDb || adminDb;
+  const requireSession = deps.requirePortalSession || requirePortalSession;
 
-  try {
-    const session = await getSessionFromRequest(req);
-    if (!session?.userId) {
-      return res.status(401).json({ error: 'Sesión no válida o expirada' });
+  return async function handler(req, res) {
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    const year = Number(req.query.year) || PASSPORT_DEFAULT_YEAR;
-    const userData = session.user || {};
-    const fullName = `${userData.nombre || ''} ${userData.apellidoPaterno || ''} ${userData.apellidoMaterno || ''}`.trim();
+    const dbSvc = getDb();
+    if (!dbSvc) {
+      return res.status(500).json({ error: 'Servicio de base de datos no disponible' });
+    }
 
-    const passportDetails = await getOrCreatePassport(session.userId, year, {
-      userType: session.userType || 'cliente',
-      userName: fullName || userData.nombre || 'Atleta SIM',
-      foto: userData.foto || null
-    });
+    const session = await requireSession(req, res, dbSvc);
+    if (!session) return;
 
-    return res.status(200).json({
-      success: true,
-      ...passportDetails
-    });
-  } catch (error) {
-    console.error('Error al obtener pasaporte en portal:', error);
-    return res.status(500).json({ error: error.message || 'Error al obtener datos del pasaporte' });
-  }
+    const yearCheck = validatePassportYear(req.query?.year);
+    if (!yearCheck.valid) {
+      return res.status(400).json({ error: yearCheck.error });
+    }
+
+    try {
+      const member = await getMemberById(session.userId, dbSvc);
+      const userData = member?.data || {};
+      const fullName = `${userData.nombre || ''} ${userData.apellidoPaterno || ''} ${userData.apellidoMaterno || ''}`.trim();
+
+      const passportDetails = await getOrCreatePassportAdmin(
+        session.userId,
+        yearCheck.year,
+        {
+          userType: member?.userType || session.userType || 'cliente',
+          userName: fullName || userData.nombre || 'Atleta Elíseos',
+          foto: userData.foto || null,
+        },
+        dbSvc
+      );
+
+      return res.status(200).json({
+        success: true,
+        ...passportDetails,
+      });
+    } catch (error) {
+      console.error('Error al obtener pasaporte en portal:', error?.message);
+      return res.status(500).json({ error: 'Error al obtener datos del pasaporte' });
+    }
+  };
 }
+
+export default createPortalPasaporteHandler();

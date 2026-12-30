@@ -16,6 +16,15 @@ import {
   History as HistoryIcon
 } from 'lucide-react';
 import PortalLayout, { usePortal } from '@/components/portal/PortalLayout';
+import { isPaqueteActivo } from '@/utils/packageUtils';
+import {
+  getMexicoTodayStr,
+  getActivityDateStr,
+  getActivityTime,
+  formatActivityDate,
+  isActivityUpcomingActive,
+  getActivityDisplayStatus,
+} from '@/utils/activityScheduleUtils';
 
 const EMPTY_ARRAY = [];
 
@@ -51,16 +60,14 @@ function getGreeting() {
   return 'Buenas noches';
 }
 
-function getDaysLabel(fechaAsignacion) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = getSafeDate(fechaAsignacion);
-  if (!d) return null;
-  const target = new Date(d);
-  target.setHours(0, 0, 0, 0);
-  const diff = Math.round((target - today) / (1000 * 60 * 60 * 24));
-  if (diff < 0) return null;
-  if (diff === 0) return 'Hoy';
+function getDaysLabelFromDateStr(dateStr) {
+  if (!dateStr) return null;
+  const todayStr = getMexicoTodayStr();
+  if (dateStr < todayStr) return null;
+  if (dateStr === todayStr) return 'Hoy';
+  const [y1, m1, d1] = todayStr.split('-').map(Number);
+  const [y2, m2, d2] = dateStr.split('-').map(Number);
+  const diff = Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / (1000 * 60 * 60 * 24));
   if (diff === 1) return 'Mañana';
   return `En ${diff} días`;
 }
@@ -73,43 +80,42 @@ function DashboardContent() {
   const userPackages   = data?.packages   ?? EMPTY_ARRAY;
   const userActivities = data?.activities ?? EMPTY_ARRAY;
 
-  const activitiesSortedByDate = useMemo(() => (
-    [...userActivities].sort((a, b) => {
-      const dA = getSafeDate(a.fechaAsignacion)?.getTime() || 0;
-      const dB = getSafeDate(b.fechaAsignacion)?.getTime() || 0;
-      return dB - dA;
-    })
-  ), [userActivities]);
+  const activePackages = useMemo(
+    () => userPackages.filter((pkg) => isPaqueteActivo(pkg)),
+    [userPackages]
+  );
 
-  const upcomingActivity = useMemo(() => {
-    const now = new Date();
-    return activitiesSortedByDate.find(a => {
-      const d = getSafeDate(a.fechaAsignacion);
-      if (!d) return false;
-      return d >= new Date(now.setHours(0,0,0,0));
-    }) || null;
-  }, [activitiesSortedByDate]);
+  // Excluir canceladas y no_asistio de los indicadores de sesiones vigentes
+  const validActivities = useMemo(
+    () => userActivities.filter((a) => a.estado !== 'cancelada' && a.estado !== 'no_asistio'),
+    [userActivities]
+  );
 
-  const recentActivities = useMemo(() => {
-    const now = new Date();
-    now.setHours(0,0,0,0);
-    return activitiesSortedByDate
-      .filter(a => getSafeDate(a.fechaAsignacion) >= now)
-      .reverse() 
-      .slice(0, 5);
-  }, [activitiesSortedByDate]);
+  const upcomingActivities = useMemo(() => {
+    return validActivities
+      .filter((a) => isActivityUpcomingActive(a))
+      .sort((a, b) => {
+        const da = getActivityDateStr(a) || '';
+        const db = getActivityDateStr(b) || '';
+        if (da !== db) return da.localeCompare(db);
+        return (getActivityTime(a) || '').localeCompare(getActivityTime(b) || '');
+      });
+  }, [validActivities]);
+
+  const upcomingActivity = upcomingActivities[0] || null;
+  const recentActivities = useMemo(() => upcomingActivities.slice(0, 5), [upcomingActivities]);
 
   const activeActivitiesCount = useMemo(() => {
-    const todayStr = toDateKey(new Date());
-    return userActivities.filter(a => toDateKey(getSafeDate(a.fechaAsignacion)) === todayStr).length;
-  }, [userActivities]);
+    const todayStr = getMexicoTodayStr();
+    return validActivities.filter((a) => getActivityDateStr(a) === todayStr).length;
+  }, [validActivities]);
 
-  const activitiesByDay = useMemo(() => userActivities.reduce((acc, a) => {
-    const key = toDateKey(getSafeDate(a.fechaAsignacion));
+  const activitiesByDay = useMemo(() => validActivities.reduce((acc, a) => {
+    const key = getActivityDateStr(a);
     if (!key) return acc;
     acc[key] = (acc[key] || 0) + 1;
     return acc;
-  }, {}), [userActivities]);
+  }, {}), [validActivities]);
 
   const currentYear     = calendarDate.getFullYear();
   const currentMonth    = calendarDate.getMonth();
@@ -152,7 +158,7 @@ function DashboardContent() {
               <PackageIcon size={24} />
             </div>
             <p className="text-slate-400 font-black text-[10px] uppercase tracking-[0.2em] mb-1">Planes Contratados</p>
-            <h3 className="text-4xl font-black text-[#0f172a]">{userPackages.length}</h3>
+            <h3 className="text-4xl font-black text-[#0f172a]">{activePackages.length}</h3>
             <p className="text-slate-500 text-xs mt-2 font-medium">Planes activos en tu cuenta</p>
           </div>
         </div>
@@ -186,10 +192,10 @@ function DashboardContent() {
             {upcomingActivity && (
               <div className="flex items-center gap-2 mt-4">
                 <span className="bg-[#0ea5e9] text-white text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md shadow-lg shadow-[#0ea5e9]/20">
-                  {getDaysLabel(upcomingActivity.fechaAsignacion) || 'Ahora'}
+                  {getDaysLabelFromDateStr(getActivityDateStr(upcomingActivity)) || 'Próxima'}
                 </span>
                 <span className="text-slate-400 text-[10px] font-bold uppercase tracking-widest">
-                  {formatDate(upcomingActivity.fechaAsignacion)}
+                  {formatActivityDate(getActivityDateStr(upcomingActivity))}
                 </span>
               </div>
             )}
@@ -268,7 +274,7 @@ function DashboardContent() {
               </h2>
             </div>
             <div className="p-8 space-y-4">
-              {userPackages.length === 0 ? (
+              {activePackages.length === 0 ? (
                 <div className="text-center py-10">
                   <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center mx-auto mb-4">
                     <PackageIcon size={24} className="text-slate-300" />
@@ -276,7 +282,7 @@ function DashboardContent() {
                   <p className="text-slate-500 font-bold text-sm">No hay paquetes activos</p>
                 </div>
               ) : (
-                userPackages.map(pkg => (
+                activePackages.map(pkg => (
                   <div key={pkg.id} className="group p-5 bg-white border border-slate-100 rounded-2xl hover:border-[#0ea5e9]/30 transition-all flex items-center justify-between shadow-sm hover:shadow-lg">
                     <div className="flex items-center gap-5">
                       <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-500 flex items-center justify-center group-hover:scale-110 transition-transform duration-500">
@@ -328,14 +334,13 @@ function DashboardContent() {
               ) : (
                 recentActivities.map(activity => {
                   const cd = activity.classData;
-                  const sessionDateStr = activity.fechaAsignacionString || activity.fechaEvaluacion || cd?.fechaEspecifica || (cd?.fechasEspecificas?.[0]?.fecha);
-                  const hora = cd?.horaInicio || cd?.horaEspecifica || (cd?.fechasEspecificas?.[0]?.hora) || '--:--';
-                  
-                  // Formatear fecha para el label si no es hoy
-                  const sessionDate = sessionDateStr ? new Date(sessionDateStr.split('-')[0], sessionDateStr.split('-')[1] - 1, sessionDateStr.split('-')[2]) : null;
-                  const dateLabel = sessionDate ? sessionDate.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : '';
-                  
-                  const daysLabel = getDaysLabel(activity.fechaAsignacion);
+                  const sessionDateStr = getActivityDateStr(activity);
+                  const hora = getActivityTime(activity) || '--:--';
+                  const dateLabel = sessionDateStr
+                    ? formatActivityDate(sessionDateStr, { day: 'numeric', month: 'short' })
+                    : '';
+                  const daysLabel = getDaysLabelFromDateStr(sessionDateStr);
+                  const statusInfo = getActivityDisplayStatus(activity);
 
                   return (
                     <div key={activity.id} className="py-6 flex flex-col gap-4">
@@ -368,7 +373,7 @@ function DashboardContent() {
                         </div>
                         <div className="bg-slate-50/50 p-2 rounded-xl flex items-center gap-2">
                           <CheckCircle2 size={12} className="text-[#0ea5e9]" />
-                          <span className="text-[10px] font-bold text-slate-600 tracking-tight uppercase truncate">Confirmada</span>
+                          <span className="text-[10px] font-bold text-slate-600 tracking-tight uppercase truncate">{statusInfo.label}</span>
                         </div>
                       </div>
                     </div>

@@ -1,41 +1,54 @@
-// src/pages/api/admin/pasaporte/[userId]/recompensa/marcar-entrega.js
-import { markRewardDelivered } from '@/lib/firebase/passportService';
-import { PASSPORT_DEFAULT_YEAR } from '@/lib/domain/passportConstants';
+import { adminDb } from '../../../../../../core/firebase/admin.js';
+import { PASSPORT_DEFAULT_YEAR } from '../../../../../../../lib/domain/passportConstants.js';
+import { requirePermission } from '../../../../../../../lib/server/requirePermission.js';
+import { isSafeDocId } from '../../../../../../../lib/server/inputValidation.js';
+import { markRewardDeliveredAdmin } from '../../../../../../../lib/server/passportAdminService.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../../../../lib/server/memberLookupAdmin.js';
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createAdminPasaporteMarcarEntregaHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  // Verificar auth admin
-  const authToken = req.cookies['auth-token'];
-  const authRole = req.cookies['auth-role'];
-  if (!authToken || !authRole) {
-    return res.status(401).json({ error: 'No autorizado' });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  const { userId } = req.query;
-  if (!userId) {
-    return res.status(400).json({ error: 'ID de usuario requerido' });
-  }
+    if (req.method !== 'POST') {
+      return res.status(405).json({ error: 'Método no permitido' });
+    }
 
-  try {
-    const { rewardDocId, notas, year = PASSPORT_DEFAULT_YEAR, adminName, adminId } = req.body || {};
+    const actor = await checkPermission(req, res, 'clientes.passport.manage');
+    if (!actor) return;
 
-    if (!rewardDocId) {
-      return res.status(400).json({ error: 'rewardDocId requerido' });
+    const { userId } = req.query || {};
+    if (!isSafeDocId(userId)) {
+      return res.status(400).json({ error: 'ID de usuario inválido o requerido' });
+    }
+
+    const { rewardDocId, notas, year = PASSPORT_DEFAULT_YEAR } = req.body || {};
+    if (!isSafeDocId(rewardDocId)) {
+      return res.status(400).json({ error: 'rewardDocId inválido o requerido' });
     }
 
     const adminInfo = {
-      role: authRole,
-      name: adminName || authRole || 'Staff',
-      id: adminId || 'admin'
+      role: actor.isMaster ? 'master' : actor.rol || 'staff',
+      name: actor.nombre || actor.email || 'Staff',
+      id: actor.uid,
     };
 
-    const result = await markRewardDelivered(userId, Number(year), rewardDocId, { notas }, adminInfo);
-    return res.status(200).json(result);
-  } catch (error) {
-    console.error('Error al marcar entrega de recompensa:', error);
-    return res.status(400).json({ error: error.message || 'Error al procesar entrega' });
-  }
+    try {
+      const result = await markRewardDeliveredAdmin(
+        userId.trim(),
+        year,
+        rewardDocId.trim(),
+        { notas },
+        adminInfo,
+        dbSvc
+      );
+      return res.status(200).json(result);
+    } catch (error) {
+      return handleApiError(res, error, 'Error al marcar entrega de recompensa', 'Error al procesar entrega');
+    }
+  };
 }
+
+export default createAdminPasaporteMarcarEntregaHandler();

@@ -1,185 +1,273 @@
-import { db } from '../../../../lib/firebase';
-import { collection, getDocs, doc, updateDoc, query, where } from 'firebase/firestore';
-import { sendPlanExpirationEmail } from '../../../../lib/email';
+import { FieldValue } from 'firebase-admin/firestore';
+import { adminDb } from '../../../core/firebase/admin.js';
+import { sendPlanExpirationEmail } from '../../../../lib/email.js';
+import { requireCronAuth } from '../../../../lib/server/cronAuth.js';
+import { applyNoStoreHeaders } from '../../../../lib/server/memberLookupAdmin.js';
+import {
+  resolveValidityDays,
+  isPaqueteExpirado,
+  calcularFechaExpiracion,
+} from '../../../utils/packageUtils.js';
 
 /**
- * API para verificar y actualizar el estado de expiración de los paquetes
- * Los paquetes tienen una duración de 30 días desde la fecha de asignación
+ * Resuelve la vigencia efectiva de un paquete asignado respetando la política de Elíseos:
+ * - Si `paqueteData.validityDays` está definido explícitamente (incluyendo null), se usa ese valor.
+ * - Si es `undefined` y existe `idPaquete`, se consulta el catálogo `packages/{idPaquete}` con caché.
+ * - Si no existe vigencia configurada (null/undefined/<=0), retorna `null` ("Sin vencimiento")
+ *   y NUNCA inventa 30 días.
  */
-export default async function handler(req, res) {
-  // Solo permitir POST o GET
-  if (req.method !== 'POST' && req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
+export async function resolveEffectiveValidityDays(
+  paqueteData,
+  { getCatalogPackage, catalogCache = new Map() } = {}
+) {
+  if (!paqueteData || typeof paqueteData !== 'object') return null;
+
+  if (paqueteData.validityDays !== undefined) {
+    return resolveValidityDays(paqueteData.validityDays);
+  }
+
+  const packageId = paqueteData.idPaquete ? String(paqueteData.idPaquete) : '';
+  if (!packageId || typeof getCatalogPackage !== 'function') {
+    return null;
+  }
+
+  if (catalogCache.has(packageId)) {
+    return catalogCache.get(packageId);
   }
 
   try {
-    const now = new Date();
-    const duracionDias = 30; // Duración de los paquetes en días
-    let paquetesActualizados = 0;
-    let paquetesVerificados = 0;
-    let emailsEnviados = 0;
-    const errores = [];
-
-    // Verificar en clientes
-    const clientesSnapshot = await getDocs(collection(db, 'clientes'));
-    
-    for (const clienteDoc of clientesSnapshot.docs) {
-      const clienteId = clienteDoc.id;
-      
-      // Obtener paquetes activos del cliente
-      const paquetesRef = collection(db, 'clientes', clienteId, 'paquetesAsignados');
-      const q = query(paquetesRef, where('status', '==', 'active'));
-      const paquetesSnapshot = await getDocs(q);
-      
-      for (const paqueteDoc of paquetesSnapshot.docs) {
-        paquetesVerificados++;
-        const paqueteData = paqueteDoc.data();
-        
-        // Verificar si tiene fecha de asignación
-        if (!paqueteData.fechaAsignacion) {
-          console.warn(`Paquete ${paqueteDoc.id} del cliente ${clienteId} no tiene fechaAsignacion`);
-          continue;
-        }
-        
-        // Convertir fecha de asignación a Date
-        let fechaAsignacion;
-        if (paqueteData.fechaAsignacion.toDate && typeof paqueteData.fechaAsignacion.toDate === 'function') {
-          fechaAsignacion = paqueteData.fechaAsignacion.toDate();
-        } else if (typeof paqueteData.fechaAsignacion === 'string') {
-          fechaAsignacion = new Date(paqueteData.fechaAsignacion);
-        } else {
-          console.warn(`Formato de fecha no reconocido para paquete ${paqueteDoc.id}`);
-          continue;
-        }
-        
-        // Calcular días transcurridos
-        const diffTime = now - fechaAsignacion;
-        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-        
-        // Si han pasado 30 días o más, marcar como expirado
-        if (diffDays >= duracionDias) {
-          try {
-            const paqueteRef = doc(db, 'clientes', clienteId, 'paquetesAsignados', paqueteDoc.id);
-            await updateDoc(paqueteRef, {
-              status: 'expired',
-              fechaExpiracion: now,
-              activo: false
-            });
-            paquetesActualizados++;
-            console.log(`Paquete ${paqueteDoc.id} del cliente ${clienteId} marcado como expirado`);
-            // Enviar correo de alerta al cliente
-            try {
-              const clienteData = clienteDoc.data();
-              if (clienteData.email) {
-                const emailResult = await sendPlanExpirationEmail(
-                  { nombre: clienteData.nombre, apellido: clienteData.apellido, email: clienteData.email },
-                  { nombre: paqueteData.nombre || paqueteData.planNombre, fechaExpiracion: now, diasRestantes: 0 }
-                );
-                if (emailResult.success) emailsEnviados++;
-                else console.warn(`Email no enviado a ${clienteData.email}:`, emailResult.error);
-              }
-            } catch (emailErr) {
-              console.warn(`Error enviando email al cliente ${clienteId}:`, emailErr.message);
-            }
-          } catch (error) {
-            errores.push({
-              paqueteId: paqueteDoc.id,
-              clienteId: clienteId,
-              error: error.message
-            });
-          }
-        }
-      }
-    }
-    
-    // Verificar en atletas
-    const atletasSnapshot = await getDocs(collection(db, 'atletas'));
-    
-    for (const atletaDoc of atletasSnapshot.docs) {
-      const atletaId = atletaDoc.id;
-      
-      // Obtener paquetes activos del atleta
-      const paquetesRef = collection(db, 'atletas', atletaId, 'paquetesAsignados');
-      const q = query(paquetesRef, where('status', '==', 'active'));
-      const paquetesSnapshot = await getDocs(q);
-      
-      for (const paqueteDoc of paquetesSnapshot.docs) {
-        paquetesVerificados++;
-        const paqueteData = paqueteDoc.data();
-        
-        // Verificar si tiene fecha de asignación
-        if (!paqueteData.fechaAsignacion) {
-          console.warn(`Paquete ${paqueteDoc.id} del atleta ${atletaId} no tiene fechaAsignacion`);
-          continue;
-        }
-        
-        // Convertir fecha de asignación a Date
-        let fechaAsignacion;
-        if (paqueteData.fechaAsignacion.toDate && typeof paqueteData.fechaAsignacion.toDate === 'function') {
-          fechaAsignacion = paqueteData.fechaAsignacion.toDate();
-        } else if (typeof paqueteData.fechaAsignacion === 'string') {
-          fechaAsignacion = new Date(paqueteData.fechaAsignacion);
-        } else {
-          console.warn(`Formato de fecha no reconocido para paquete ${paqueteDoc.id}`);
-          continue;
-        }
-        
-        // Calcular días transcurridos
-        const diffTime = now - fechaAsignacion;
-        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-        
-        // Si han pasado 30 días o más, marcar como expirado
-        if (diffDays >= duracionDias) {
-          try {
-            const paqueteRef = doc(db, 'atletas', atletaId, 'paquetesAsignados', paqueteDoc.id);
-            await updateDoc(paqueteRef, {
-              status: 'expired',
-              fechaExpiracion: now,
-              activo: false
-            });
-            paquetesActualizados++;
-            console.log(`Paquete ${paqueteDoc.id} del atleta ${atletaId} marcado como expirado`);
-            // Enviar correo de alerta al atleta
-            try {
-              const atletaData = atletaDoc.data();
-              if (atletaData.email) {
-                const emailResult = await sendPlanExpirationEmail(
-                  { nombre: atletaData.nombre, apellido: atletaData.apellido, email: atletaData.email },
-                  { nombre: paqueteData.nombre || paqueteData.planNombre, fechaExpiracion: now, diasRestantes: 0 }
-                );
-                if (emailResult.success) emailsEnviados++;
-                else console.warn(`Email no enviado a ${atletaData.email}:`, emailResult.error);
-              }
-            } catch (emailErr) {
-              console.warn(`Error enviando email al atleta ${atletaId}:`, emailErr.message);
-            }
-          } catch (error) {
-            errores.push({
-              paqueteId: paqueteDoc.id,
-              atletaId: atletaId,
-              error: error.message
-            });
-          }
-        }
-      }
-    }
-
-    return res.status(200).json({
-      success: true,
-      mensaje: 'Verificación de expiración completada',
-      paquetesVerificados,
-      paquetesActualizados,
-      emailsEnviados,
-      errores: errores.length > 0 ? errores : undefined,
-      timestamp: now.toISOString()
-    });
-
-  } catch (error) {
-    console.error('Error en verificación de expiración:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Error al verificar expiración de paquetes',
-      details: error.message
-    });
+    const catalogPkg = await getCatalogPackage(packageId);
+    const resolved = resolveValidityDays(catalogPkg?.validityDays);
+    catalogCache.set(packageId, resolved);
+    return resolved;
+  } catch {
+    catalogCache.set(packageId, null);
+    return null;
   }
 }
+
+/**
+ * Evalúa si un paquete asignado debe marcarse como expirado en `now`.
+ * Respeta vigencias de 30, 90, 120, 365 días y nunca expira paquetes sin vigencia configurada.
+ */
+export function evaluatePackageExpiration(
+  paqueteData,
+  effectiveValidityDays,
+  now = new Date()
+) {
+  if (!paqueteData?.fechaAsignacion) {
+    return { expired: false, reason: 'missing_fecha_asignacion', fechaExpiracion: null };
+  }
+
+  const normalizedDays = resolveValidityDays(effectiveValidityDays);
+  if (normalizedDays === null) {
+    return { expired: false, reason: 'no_validity_configured', fechaExpiracion: null };
+  }
+
+  const expired = isPaqueteExpirado(
+    paqueteData.fechaAsignacion,
+    normalizedDays,
+    paqueteData.status ?? null,
+    paqueteData.activo ?? null,
+    now
+  );
+
+  const fechaExpiracion = calcularFechaExpiracion(
+    paqueteData.fechaAsignacion,
+    normalizedDays
+  );
+
+  return {
+    expired,
+    reason: expired ? 'expired' : 'active',
+    validityDays: normalizedDays,
+    fechaExpiracion,
+  };
+}
+
+/**
+ * Construye los datos de destinatario con apellidos completos (`apellidoPaterno` + `apellidoMaterno`).
+ */
+export function buildClientDisplayData(userData = {}) {
+  const apellidoPaterno = String(userData.apellidoPaterno || '').trim();
+  const apellidoMaterno = String(userData.apellidoMaterno || '').trim();
+  const apellido =
+    [apellidoPaterno, apellidoMaterno].filter(Boolean).join(' ') ||
+    String(userData.apellido || '').trim();
+
+  return {
+    nombre: String(userData.nombre || '').trim(),
+    apellidoPaterno,
+    apellidoMaterno,
+    apellido,
+    email: userData.email || '',
+  };
+}
+
+/**
+ * API cron protegida sobre Firebase Admin SDK para verificar y expirar paquetes.
+ * - Exige POST + Authorization: Bearer <CRON_SECRET> (fail-closed).
+ * - Transición atómica por paquete en `runTransaction` para evitar dobles expiraciones y correos duplicados.
+ */
+export function createVerificarExpiracionHandler(deps = {}) {
+  const checkCronAuth = deps.requireCronAuth || requireCronAuth;
+  const dbSvc = deps.adminDb || adminDb;
+  const sendEmailFn = deps.sendPlanExpirationEmail || sendPlanExpirationEmail;
+  const nowFn = deps.now || (() => new Date());
+
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
+
+    if (!checkCronAuth(req, res)) {
+      return;
+    }
+
+    try {
+      const now = nowFn();
+      const catalogCache = new Map();
+      const getCatalogPackage = async (packageId) => {
+        const snap = await dbSvc.collection('packages').doc(packageId).get();
+        return snap.exists ? snap.data() : null;
+      };
+
+      let paquetesActualizados = 0;
+      let paquetesVerificados = 0;
+      let paquetesSinVencimiento = 0;
+      let emailsEnviados = 0;
+      const errores = [];
+
+      const collectionsToProcess = [
+        { name: 'clientes', idField: 'clienteId' },
+        { name: 'atletas', idField: 'atletaId' },
+      ];
+
+      for (const { name: collectionName, idField } of collectionsToProcess) {
+        const usersSnapshot = await dbSvc.collection(collectionName).get();
+
+        for (const userDoc of usersSnapshot.docs) {
+          const userId = userDoc.id;
+          const userData = userDoc.data() || {};
+
+          const paquetesSnapshot = await dbSvc
+            .collection(collectionName)
+            .doc(userId)
+            .collection('paquetesAsignados')
+            .where('status', '==', 'active')
+            .get();
+
+          for (const paqueteDoc of paquetesSnapshot.docs) {
+            paquetesVerificados += 1;
+            const paqueteData = paqueteDoc.data() || {};
+
+            if (!paqueteData.fechaAsignacion) {
+              continue;
+            }
+
+            const effectiveValidityDays = await resolveEffectiveValidityDays(
+              paqueteData,
+              { getCatalogPackage, catalogCache }
+            );
+
+            const preEval = evaluatePackageExpiration(paqueteData, effectiveValidityDays, now);
+            if (preEval.reason === 'no_validity_configured') {
+              paquetesSinVencimiento += 1;
+              continue;
+            }
+            if (!preEval.expired) {
+              continue;
+            }
+
+            try {
+              const paqueteRef = dbSvc
+                .collection(collectionName)
+                .doc(userId)
+                .collection('paquetesAsignados')
+                .doc(paqueteDoc.id);
+
+              // Transición atómica: solo una ejecución concurrente transiciona active -> expired
+              const txResult = await dbSvc.runTransaction(async (tx) => {
+                const freshSnap = await tx.get(paqueteRef);
+                if (!freshSnap.exists) return { transitioned: false };
+                const freshData = freshSnap.data() || {};
+                if (freshData.status !== 'active' || freshData.activo === false) {
+                  return { transitioned: false };
+                }
+
+                const evalTx = evaluatePackageExpiration(freshData, effectiveValidityDays, now);
+                if (!evalTx.expired) {
+                  return { transitioned: false };
+                }
+
+                const fechaExpiracion = evalTx.fechaExpiracion || now;
+                tx.update(paqueteRef, {
+                  status: 'expired',
+                  fechaExpiracion,
+                  activo: false,
+                  expiredAt: FieldValue.serverTimestamp(),
+                  expiredBy: 'system-cron',
+                  updatedAt: FieldValue.serverTimestamp(),
+                });
+
+                return {
+                  transitioned: true,
+                  fechaExpiracion,
+                  planName: freshData.nombre || freshData.planNombre || 'Tu plan',
+                };
+              });
+
+              if (!txResult.transitioned) {
+                continue;
+              }
+
+              paquetesActualizados += 1;
+
+              const clientInfo = buildClientDisplayData(userData);
+              if (clientInfo.email) {
+                try {
+                  const emailResult = await sendEmailFn(clientInfo, {
+                    nombre: txResult.planName,
+                    fechaExpiracion: txResult.fechaExpiracion,
+                    diasRestantes: 0,
+                  });
+                  if (emailResult?.success) {
+                    emailsEnviados += 1;
+                  }
+                } catch (emailErr) {
+                  console.warn(
+                    `[verificar-expiracion] Error enviando email para ${collectionName}/${userId}:`,
+                    emailErr?.message || emailErr
+                  );
+                }
+              }
+            } catch {
+              errores.push({
+                paqueteId: paqueteDoc.id,
+                [idField]: userId,
+                error: 'Error al actualizar paquete',
+              });
+            }
+          }
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        mensaje: 'Verificación de expiración completada',
+        paquetesVerificados,
+        paquetesActualizados,
+        paquetesSinVencimiento,
+        emailsEnviados,
+        errores: errores.length > 0 ? errores : undefined,
+        timestamp: now.toISOString(),
+      });
+    } catch (error) {
+      console.error('[verificar-expiracion] Error en verificación:', error?.message || error);
+      return res.status(500).json({
+        success: false,
+        error: 'Error al verificar expiración de paquetes',
+      });
+    }
+  };
+}
+
+export default createVerificarExpiracionHandler();

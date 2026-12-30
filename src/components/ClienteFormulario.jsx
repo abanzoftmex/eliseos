@@ -13,13 +13,17 @@ import {
   ArrowLeft,
   Save,
   Activity,
-  MapPin
+  MapPin,
+  KeyRound
 } from 'lucide-react';
 import { db, storage } from '../../lib/firebase';
-import { collection, getDocs, doc, getDoc, addDoc, updateDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import useSucursalStore from '../store/sucursalStore';
 import { invalidateClientesCache } from './dashboard/ClientesContent';
+import PasswordInputField from './auth/PasswordInputField';
+import { validateCustomPassword } from '../../lib/permissions/passwordValidation';
+import { showSuccessToast, showErrorToast } from '../utils/toast';
+import { confirmDialog } from '../utils/dialogs';
 
 /**
  * Componente de formulario reutilizable para crear y editar clientes
@@ -45,9 +49,15 @@ export default function ClienteFormulario({
   const [profesionales, setProfesionales] = useState([]);
   const [loadingProfesionales, setLoadingProfesionales] = useState(true);
   const [loadingCliente, setLoadingCliente] = useState(mode === 'edit');
-  const [showSucursalesDropdown, setShowSucursalesDropdown] = useState(false);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const fileInputRef = useRef(null);
-  const sucursales = useSucursalStore((state) => state.sucursales);
+  const operationIdRef = useRef(
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `cli-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const [formData, setFormData] = useState({
     foto: '',
@@ -68,8 +78,7 @@ export default function ClienteFormulario({
     plataformaFitness: '',
     otraPlataforma: '',
     responsable: '',
-    responsableId: '',
-    sucursales: []
+    responsableId: ''
   });
 
   // Cargar datos del cliente en modo edición
@@ -100,8 +109,7 @@ export default function ClienteFormulario({
               plataformaFitness: initialData.plataformaFitness || '',
               otraPlataforma: initialData.otraPlataforma || '',
               responsable: initialData.responsable || '',
-              responsableId: initialData.responsableId || '',
-              sucursales: Array.isArray(initialData.sucursales) ? initialData.sucursales : (initialData.sucursal ? [initialData.sucursal] : [])
+              responsableId: initialData.responsableId || ''
             });
           } else {
             // Cargar desde Firestore
@@ -129,17 +137,16 @@ export default function ClienteFormulario({
                 plataformaFitness: data.plataformaFitness || '',
                 otraPlataforma: data.otraPlataforma || '',
                 responsable: data.responsable || '',
-                responsableId: data.responsableId || '',
-                sucursales: Array.isArray(data.sucursales) ? data.sucursales : (data.sucursal ? [data.sucursal] : [])
+                responsableId: data.responsableId || ''
               });
             } else {
               console.error('Cliente no encontrado');
-              alert('No se encontró el cliente');
+              showErrorToast('No se encontró el cliente');
             }
           }
         } catch (error) {
           console.error('Error al cargar cliente:', error);
-          alert('Error al cargar los datos del cliente');
+          showErrorToast('Error al cargar los datos del cliente');
         } finally {
           setLoadingCliente(false);
         }
@@ -179,27 +186,6 @@ export default function ClienteFormulario({
     }));
   };
 
-  const toggleSucursal = (sucursalId) => {
-    setFormData(prev => {
-      const sucursales = prev.sucursales || [];
-      const isSelected = sucursales.includes(sucursalId);
-
-      return {
-        ...prev,
-        sucursales: isSelected
-          ? sucursales.filter(id => id !== sucursalId)
-          : [...sucursales, sucursalId]
-      };
-    });
-  };
-
-  const getSucursalesText = () => {
-    const selectedSucursales = sucursales.filter(s => formData.sucursales?.includes(s.id));
-    if (selectedSucursales.length === 0) return 'Seleccionar sucursales';
-    if (selectedSucursales.length === 1) return selectedSucursales[0].name;
-    return `${selectedSucursales.length} sucursales seleccionadas`;
-  };
-
   // Handle file upload
   const handleFileUpload = async (event) => {
     const file = event.target.files[0];
@@ -207,13 +193,13 @@ export default function ClienteFormulario({
 
     // Validate file type
     if (!file.type.startsWith('image/')) {
-      alert('Por favor selecciona una imagen válida');
+      showErrorToast('Por favor selecciona una imagen válida');
       return;
     }
 
     // Validate file size (max 5MB)
     if (file.size > 5 * 1024 * 1024) {
-      alert('La imagen no debe exceder 5MB');
+      showErrorToast('La imagen no debe exceder 5MB');
       return;
     }
 
@@ -278,7 +264,7 @@ export default function ClienteFormulario({
 
       if (selectedDate > today) {
         // Fecha futura detectada - rechazar
-        alert('No se puede seleccionar una fecha de nacimiento futura. Por favor selecciona una fecha válida.');
+        showErrorToast('No se puede seleccionar una fecha de nacimiento futura. Por favor selecciona una fecha válida.');
         handleInputChange('fechaNacimiento', '');
         handleInputChange('edad', '');
         return;
@@ -290,122 +276,128 @@ export default function ClienteFormulario({
     handleInputChange('edad', age);
   };
 
-  // Save client to Firestore
+  // Save client via server API (Admin SDK, atomic credentials on create)
   const saveClient = async (e) => {
     e.preventDefault();
+    const errors = {};
+    const cleanEmail = String(formData.email || '').trim().toLowerCase();
+
+    if (!formData.nombre.trim()) errors.nombre = 'El nombre es requerido.';
+    if (!formData.apellidoPaterno.trim()) errors.apellidoPaterno = 'El apellido paterno es requerido.';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.email = 'Ingresa un correo electrónico válido para el acceso del miembro.';
+    }
+
+    if (mode === 'create') {
+      const pwCheck = validateCustomPassword(password, confirmPassword, cleanEmail);
+      if (!pwCheck.valid) {
+        if (!pwCheck.requirements.matchesConfirm && confirmPassword.length > 0) {
+          errors.confirmPassword = 'La confirmación de contraseña no coincide.';
+        }
+        const firstPwErr = pwCheck.errors.find((msg) => !msg.includes('confirmación'));
+        if (firstPwErr) errors.password = firstPwErr;
+        if (!errors.password && !errors.confirmPassword) {
+          errors.password = pwCheck.errors[0];
+        }
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      showErrorToast(Object.values(errors)[0]);
+      return;
+    }
 
     try {
       setLoading(true);
+      setFieldErrors({});
 
       // Upload photo if exists
       let photoURL = formData.foto;
-      if (formData.fotoFile && !photoURL) {
-        photoURL = await uploadImageToStorage(formData.fotoFile);
-      } else if (formData.fotoFile) {
-        // Nueva foto para actualizar
+      if (formData.fotoFile) {
         photoURL = await uploadImageToStorage(formData.fotoFile);
       }
 
-      // Clean data for Firestore (ensure no undefined values)
       const clientData = {
         foto: photoURL || '',
-        nombre: formData.nombre || '',
-        apellidoPaterno: formData.apellidoPaterno || '',
-        apellidoMaterno: formData.apellidoMaterno || '',
-        edad: parseInt(formData.edad) || 0,
+        nombre: formData.nombre.trim(),
+        apellidoPaterno: formData.apellidoPaterno.trim(),
+        apellidoMaterno: formData.apellidoMaterno.trim(),
+        edad: parseInt(formData.edad, 10) || 0,
         fechaNacimiento: formData.fechaNacimiento || '',
-        ocupacion: formData.ocupacion || '',
+        ocupacion: formData.ocupacion.trim(),
         genero: formData.genero || '',
         ladoDominante: formData.ladoDominante || '',
-        telefonoContacto: formData.telefonoContacto || '',
-        telefonoEmergencia: formData.telefonoEmergencia || '',
-        nombreContactoEmergencia: formData.nombreContactoEmergencia || '',
-        email: formData.email || '',
-        plataformaFitness: formData.plataformaFitness === 'Otra' ? formData.otraPlataforma : formData.plataformaFitness,
+        telefonoContacto: formData.telefonoContacto.trim(),
+        telefonoEmergencia: formData.telefonoEmergencia.trim(),
+        nombreContactoEmergencia: formData.nombreContactoEmergencia.trim(),
+        email: cleanEmail,
+        plataformaFitness:
+          formData.plataformaFitness === 'Otra'
+            ? formData.otraPlataforma
+            : formData.plataformaFitness,
         responsable: formData.responsable || '',
         responsableId: formData.responsableId || '',
-        sucursales: formData.sucursales || [],
-        updatedAt: new Date().toISOString()
       };
 
       if (mode === 'edit' && clienteId) {
-        try {
-          // Intentar actualización directa en Firestore (usa la sesión autenticada del cliente)
-          await updateDoc(doc(db, 'clientes', clienteId), clientData);
-          console.log('Cliente actualizado directamente en Firestore con ID:', clienteId);
-        } catch (directError) {
-          console.warn('Actualización directa falló, intentando vía API:', directError);
-          const response = await fetch(`/api/clientes/${clienteId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(clientData)
-          });
+        const response = await fetch(`/api/clientes/${clienteId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(clientData),
+        });
 
-          const result = await response.json();
-
-          if (!response.ok || !result.success) {
-            throw new Error(result.error || 'No se pudo actualizar el cliente');
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) {
+          if (response.status === 409) {
+            setFieldErrors((prev) => ({ ...prev, email: result.error }));
           }
+          throw new Error(result.error || 'No se pudo actualizar el miembro.');
         }
 
-        // Invalidar caché de clientes para refrescar la lista
         invalidateClientesCache();
-
-        // Callback de éxito
         if (onSuccess) {
           onSuccess(clienteId, clientData);
         } else {
           router.push('/clientes');
         }
-      } else {
-        let savedId = null;
-        let syncWarning = null;
-
-        try {
-          // Guardar directamente en Firestore con la sesión autenticada del usuario
-          const docRef = await addDoc(collection(db, 'clientes'), {
-            ...clientData,
-            tipo: clientData.tipo || 'cliente',
-            status: clientData.status || 'active',
-            createdAt: new Date().toISOString()
-          });
-          savedId = docRef.id;
-          console.log('Cliente guardado exitosamente en Firestore con ID:', savedId);
-        } catch (directError) {
-          console.warn('Escritura directa en Firestore falló, intentando vía API:', directError);
-          const response = await fetch('/api/clientes', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(clientData)
-          });
-
-          const result = await response.json();
-
-          if (!response.ok || !result.success || !result.id) {
-            throw new Error(result.error || 'No se pudo registrar el cliente');
-          }
-          savedId = result.id;
-          if (result.warning) syncWarning = result.warning;
-        }
-
-        if (syncWarning) {
-          alert(`Cliente registrado, pero la sincronización con el sistema administrativo falló: ${syncWarning}`);
-        }
-
-        // Invalidar caché de clientes para refrescar la lista
-        invalidateClientesCache();
-
-        // Callback de éxito
-        if (onSuccess) {
-          onSuccess(savedId, clientData);
-        } else {
-          router.push('/clientes');
-        }
+        return;
       }
 
+      // MODO CREATE: Alta administrativa unificada con credenciales independientes del portal
+      const response = await fetch('/api/clientes/crear-miembro', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...clientData,
+          password,
+          confirmPassword,
+          operationId: operationIdRef.current,
+        }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || !result.id) {
+        if (response.status === 409) {
+          setFieldErrors((prev) => ({ ...prev, email: result.error }));
+        }
+        throw new Error(result.error || 'No se pudo registrar el miembro.');
+      }
+
+      // Limpiar contraseñas inmediatamente de memoria
+      setPassword('');
+      setConfirmPassword('');
+      invalidateClientesCache();
+      showSuccessToast('Miembro y credenciales de acceso creados exitosamente.');
+
+      if (onSuccess) {
+        onSuccess(result.id, clientData);
+      } else {
+        router.push('/clientes');
+      }
     } catch (error) {
-      console.error('Error saving client:', error);
-      alert(`Error al ${mode === 'edit' ? 'actualizar' : 'registrar'} el cliente: ${error.message}. Intenta de nuevo.`);
+      console.error('Error saving client:', error?.message);
+      showErrorToast(error.message || `Error al ${mode === 'edit' ? 'actualizar' : 'registrar'} el miembro.`);
     } finally {
       setLoading(false);
     }
@@ -418,11 +410,15 @@ export default function ClienteFormulario({
   };
 
   // Handle cancel with confirmation
-  const handleCancel = () => {
+  const handleCancel = async () => {
     if (hasFormData() && mode === 'create') {
-      const confirmClose = window.confirm(
-        '¿Estás seguro que deseas cancelar? Se perderán todos los datos ingresados.'
-      );
+      const confirmClose = await confirmDialog({
+        title: '¿Cancelar registro?',
+        description: 'Se perderán todos los datos ingresados.',
+        confirmText: 'Sí, cancelar',
+        cancelText: 'Seguir editando',
+        variant: 'warning',
+      });
       if (!confirmClose) return;
     }
 
@@ -435,12 +431,20 @@ export default function ClienteFormulario({
 
   // Validation
   const isFormValid = () => {
-    return formData.nombre.trim() &&
-      formData.apellidoPaterno.trim() &&
-      formData.fechaNacimiento &&
-      formData.telefonoContacto.trim() &&
-      formData.genero &&
-      formData.ocupacion.trim();
+    const baseValid =
+      Boolean(formData.nombre.trim()) &&
+      Boolean(formData.apellidoPaterno.trim()) &&
+      Boolean(formData.fechaNacimiento) &&
+      Boolean(formData.telefonoContacto.trim()) &&
+      Boolean(formData.genero) &&
+      Boolean(formData.ocupacion.trim()) &&
+      Boolean(formData.email.trim());
+
+    if (!baseValid) return false;
+    if (mode === 'create') {
+      return password.length >= 8 && confirmPassword.length >= 8;
+    }
+    return true;
   };
 
   // Mostrar loader mientras se cargan datos del cliente
@@ -771,103 +775,6 @@ export default function ClienteFormulario({
                 </div>
               </div>
 
-              {/* Sucursales Section */}
-              <div className="mb-8 pb-8 border-b border-gray-200">
-                <h3 className="text-xl font-semibold text-gray-900 mb-6 flex items-center">
-                  <MapPin size={24} className="mr-2 text-cyan-600" />
-                  Sucursales
-                </h3>
-
-                <div className="grid grid-cols-1">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Sucursales a las que pertenece el cliente
-                    </label>
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setShowSucursalesDropdown(!showSucursalesDropdown)}
-                        className="w-full pl-4 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 text-left flex items-center justify-between bg-white hover:bg-gray-50 transition-colors"
-                      >
-                        <span className={formData.sucursales?.length > 0 ? 'text-gray-900' : 'text-gray-500'}>
-                          {getSucursalesText()}
-                        </span>
-                        <svg
-                          className={`w-5 h-5 text-gray-400 transition-transform ${showSucursalesDropdown ? 'transform rotate-180' : ''}`}
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </button>
-
-                      {showSucursalesDropdown && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-10"
-                            onClick={() => setShowSucursalesDropdown(false)}
-                          />
-                          <div className="absolute z-20 w-full mt-1 bg-white border border-gray-300 rounded-xl shadow-lg max-h-60 overflow-auto">
-                            {sucursales.length === 0 ? (
-                              <div className="px-4 py-3 text-sm text-gray-500 text-center">
-                                No hay sucursales disponibles
-                              </div>
-                            ) : (
-                              <div className="py-1">
-                                {sucursales.map((sucursal) => {
-                                  const isSelected = formData.sucursales?.includes(sucursal.id);
-                                  return (
-                                    <label
-                                      key={sucursal.id}
-                                      className="flex items-center px-4 py-2 hover:bg-cyan-50 cursor-pointer transition-colors"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={isSelected}
-                                        onChange={() => toggleSucursal(sucursal.id)}
-                                        className="w-4 h-4 text-cyan-600 border-gray-300 rounded focus:ring-cyan-500"
-                                      />
-                                      <span className="ml-3 text-sm text-gray-900">
-                                        {sucursal.name}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                    {formData.sucursales?.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {formData.sucursales.map((sucursalId) => {
-                          const sucursal = sucursales.find(s => s.id === sucursalId);
-                          if (!sucursal) return null;
-                          return (
-                            <span
-                              key={sucursalId}
-                              className="inline-flex items-center gap-1 px-3 py-1 bg-cyan-100 text-cyan-800 rounded-full text-sm"
-                            >
-                              <MapPin size={14} />
-                              {sucursal.name}
-                              <button
-                                type="button"
-                                onClick={() => toggleSucursal(sucursalId)}
-                                className="ml-1 hover:bg-cyan-200 rounded-full p-0.5 transition-colors"
-                              >
-                                <X size={14} />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
               {/* Contact Information Section */}
               <div className="mb-8 pb-8 border-b border-gray-200">
                 <h3 className="text-xl font-semibold text-gray-900 mb-6 flex items-center">
@@ -908,15 +815,22 @@ export default function ClienteFormulario({
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       <Mail size={16} className="inline mr-1" />
-                      Email
+                      Correo electrónico de acceso <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="email"
+                      required
                       value={formData.email}
-                      onChange={(e) => handleInputChange('email', e.target.value)}
+                      onChange={(e) => {
+                        handleInputChange('email', e.target.value);
+                        if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: '' }));
+                      }}
                       className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none transition-all"
-                      placeholder="correo@ejemplo.com"
+                      placeholder="miembro@ejemplo.com"
                     />
+                    {fieldErrors.email && (
+                      <p className="mt-1 text-xs text-red-600 font-medium">{fieldErrors.email}</p>
+                    )}
                   </div>
 
                   <div>
@@ -949,6 +863,40 @@ export default function ClienteFormulario({
                   </div>
                 </div>
               </div>
+
+              {/* Credenciales de acceso al portal (obligatorias en alta) */}
+              {mode === 'create' && (
+                <div className="mb-8 pb-8 border-b border-gray-200 space-y-5">
+                  <div>
+                    <h3 className="text-xl font-semibold text-gray-900 flex items-center">
+                      <KeyRound size={22} className="mr-2 text-[#1c4040]" />
+                      Credenciales de acceso
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Define la contraseña inicial del miembro para iniciar sesión directamente en el portal con su correo electrónico, sin códigos OTP ni pasos adicionales.
+                    </p>
+                  </div>
+
+                  <PasswordInputField
+                    password={password}
+                    confirmPassword={confirmPassword}
+                    onPasswordChange={(val) => {
+                      setPassword(val);
+                      if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: '' }));
+                    }}
+                    onConfirmPasswordChange={(val) => {
+                      setConfirmPassword(val);
+                      if (fieldErrors.confirmPassword) {
+                        setFieldErrors((p) => ({ ...p, confirmPassword: '' }));
+                      }
+                    }}
+                    email={formData.email}
+                    disabled={loading}
+                    passwordError={fieldErrors.password}
+                    confirmError={fieldErrors.confirmPassword}
+                  />
+                </div>
+              )}
 
               {/* Summary Section */}
               <div className="bg-linear-to-br from-cyan-50 to-blue-50 rounded-xl p-6 border border-cyan-100">

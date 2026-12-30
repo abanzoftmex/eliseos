@@ -3,7 +3,6 @@ import { useRouter } from 'next/router';
 import ClientesContent from '../../components/dashboard/ClientesContent';
 import SearchBar from '../../components/common/SearchBar';
 import ViewToggle from '../../components/common/ViewToggle';
-import useSucursalStore from '../../store/sucursalStore';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faUsers,
@@ -14,11 +13,9 @@ import {
 
 function ClientesPage({ initialClientes = [], initialDrafts = { normalDrafts: {}, atletaDrafts: {} } }) {
   const router = useRouter();
-  const { filter, search, sortBy, sucursal } = router.query;
-  const sucursales = useSucursalStore((state) => state.sucursales);
+  const { filter, search, sortBy } = router.query;
   const [searchTerm, setSearchTerm] = useState(search || '');
   const [sortByValue, setSortByValue] = useState(sortBy || 'nombre');
-  const [sucursalValue, setSucursalValue] = useState(sucursal || '');
 
   // Sincronizar searchTerm con el parámetro de URL
   useEffect(() => {
@@ -33,16 +30,6 @@ function ClientesPage({ initialClientes = [], initialDrafts = { normalDrafts: {}
       setSortByValue(sortBy);
     }
   }, [sortBy]);
-
-  // Sincronizar sucursal con el parámetro de URL
-  useEffect(() => {
-    if (sucursal !== undefined) {
-      setSucursalValue(sucursal);
-      return;
-    }
-
-    setSucursalValue('');
-  }, [sucursal]);
 
   const handleSearchChange = (e) => {
     const newValue = e.target.value;
@@ -88,29 +75,6 @@ function ClientesPage({ initialClientes = [], initialDrafts = { normalDrafts: {}
     );
   };
 
-  const handleSucursalChange = (e) => {
-    const newValue = e.target.value;
-    setSucursalValue(newValue);
-
-    const query = { ...router.query };
-    delete query.page;
-
-    if (newValue) {
-      query.sucursal = newValue;
-    } else {
-      delete query.sucursal;
-    }
-
-    router.push(
-      {
-        pathname: router.pathname,
-        query,
-      },
-      undefined,
-      { shallow: true }
-    );
-  };
-
   return (
     <>
       <header className="bg-white border-b border-gray-100">
@@ -132,23 +96,6 @@ function ClientesPage({ initialClientes = [], initialDrafts = { normalDrafts: {}
               placeholder="Buscar miembros por nombre, email, teléfono..."
               className="flex-1 min-w-[220px]"
             />
-            <div className="relative">
-              <FontAwesomeIcon
-                icon={faMapMarkerAlt}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-3.5 h-3.5"
-              />
-              <select
-                value={sucursalValue}
-                onChange={handleSucursalChange}
-                className="appearance-none pl-9 pr-8 py-2 bg-white border border-gray-200 rounded-lg text-sm text-gray-700 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#1c4040] focus:border-transparent transition-all"
-              >
-                <option value="">Todas las sucursales</option>
-                {sucursales.map((item) => (
-                  <option key={item.id} value={item.id}>{item.name}</option>
-                ))}
-                <option value="sin-sucursal">Sin sucursal</option>
-              </select>
-            </div>
             <select
               value={sortByValue}
               onChange={handleSortChange}
@@ -186,7 +133,7 @@ export async function getStaticProps() {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico', 'secretario'],
+      requiredPermission: 'clientes.view',
       // No cargar datos iniciales en SSR/SSG - cargar en cliente para mejor rendimiento
       initialClientes: [],
       initialDrafts: { normalDrafts: {}, atletaDrafts: {} }

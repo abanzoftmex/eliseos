@@ -26,6 +26,12 @@ export default function NuevoCliente() {
 
 // Server-side props para autenticación
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'clientes.create' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Nuevo Miembro - Elíseos Box & Fitness",
@@ -36,7 +42,7 @@ export async function getServerSideProps(context) {
       ],
       showBreadcrumbs: true,
       requireAuth: true,
-      allowedRoles: ['admin', 'medico', 'secretario'],
+      requiredPermission: 'clientes.create',
     }
   };
 }

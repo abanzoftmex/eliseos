@@ -183,7 +183,7 @@ function HistorialAccesoPage() {
           <FontAwesomeIcon icon={faSearch} className="w-4 h-4 text-gray-400" />
           <input
             type="text"
-            placeholder="Buscar por persona o sucursal..."
+            placeholder="Buscar por persona..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500"

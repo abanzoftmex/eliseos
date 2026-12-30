@@ -14,10 +14,10 @@ import {
 const ROLES = [
   {
     value: 'admin',
-    label: 'Administrador',
+    label: 'Administrador operativo',
     icon: faCrown,
     badgeBg: 'bg-[#1c4040] text-white',
-    description: 'Acceso total y configuración del sistema',
+    description: 'Acceso operativo completo (no otorga privilegios MASTER)',
   },
   {
     value: 'coach',

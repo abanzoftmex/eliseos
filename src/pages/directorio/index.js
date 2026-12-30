@@ -50,16 +50,26 @@ function DirectorioPage({ initialProfesionales }) {
 
 // Implementar SSR para mejorar SEO y rendimiento inicial
 export async function getServerSideProps(context) {
-  try {
-    // Cargar datos iniciales de profesionales en el servidor
-    const protocol = context.req?.headers['x-forwarded-proto'] || 'http';
-    const host = context.req?.headers?.host;
-    const baseUrl = process.env.VERCEL_URL 
-      ? `https://${process.env.VERCEL_URL}` 
-      : (process.env.NEXTAUTH_URL || (host ? `${protocol}://${host}` : ''));
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'directorio.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
 
-    // Fetch profesionales iniciales
-    const directorioResponse = await fetch(`${baseUrl}/api/directorio?limit=50`);
+  try {
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
+
+    // Reenviar cookie de sesión para autorización SSR
+    const directorioResponse = await fetch(`${baseUrl}/api/directorio?limit=50`, {
+      headers: {
+        cookie: auth.cookieHeader,
+      },
+    });
     const directorioResult = await directorioResponse.json();
 
     return {
@@ -71,7 +81,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: true,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'directorio.view',
         // Datos iniciales para SSR
         initialProfesionales: directorioResult.success ? directorioResult.data : []
       }
@@ -89,7 +99,7 @@ export async function getServerSideProps(context) {
         ],
         showBreadcrumbs: false,
         requireAuth: true,
-        allowedRoles: ['admin', 'medico'],
+        requiredPermission: 'directorio.view',
         initialProfesionales: []
       }
     };

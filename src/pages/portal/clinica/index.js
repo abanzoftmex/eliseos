@@ -20,9 +20,10 @@ import {
 import PortalLayout from '@/components/portal/PortalLayout';
 
 const TABS = [
-  { key: 'medicas',    label: 'Fichas Médicas',    icon: Stethoscope,  tipo: 'medica'    },
-  { key: 'deportivas', label: 'Fichas Deportivas',  icon: Dumbbell,     tipo: 'deportiva' },
-  { key: 'rapidas',    label: 'Consultas Rápidas',  icon: Zap,          tipo: 'rapida'    },
+  { key: 'notas',      label: 'Notas Clínicas',    icon: ClipboardList, tipo: 'nota'      },
+  { key: 'medicas',    label: 'Fichas Médicas',    icon: Stethoscope,   tipo: 'medica'    },
+  { key: 'deportivas', label: 'Fichas Deportivas', icon: Dumbbell,      tipo: 'deportiva' },
+  { key: 'rapidas',    label: 'Consultas Rápidas', icon: Zap,           tipo: 'rapida'    },
 ];
 
 function formatDate(v) {
@@ -327,6 +328,7 @@ function ClinicaContent() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState('notas');
 
   useEffect(() => {
     async function load() {
@@ -335,6 +337,12 @@ function ClinicaContent() {
         const json = await res.json();
         if (!res.ok) { setError(json.error || 'Error al cargar'); return; }
         setData(json);
+        // Seleccionar automáticamente la primera pestaña con registros si notas está vacía
+        if ((json.notasClinicas?.length || 0) === 0) {
+          if ((json.fichasMedicas?.length || 0) > 0) setActiveTab('medicas');
+          else if ((json.fichasDeportivas?.length || 0) > 0) setActiveTab('deportivas');
+          else if ((json.consultasRapidas?.length || 0) > 0) setActiveTab('rapidas');
+        }
       } catch { setError('Error de conexión'); }
       finally { setLoading(false); }
     }
@@ -342,6 +350,19 @@ function ClinicaContent() {
   }, []);
 
   const notasList = data?.notasClinicas ?? [];
+  const medicasList = data?.fichasMedicas ?? [];
+  const deportivasList = data?.fichasDeportivas ?? [];
+  const rapidasList = data?.consultasRapidas ?? [];
+
+  const tabCounts = {
+    notas: notasList.length,
+    medicas: medicasList.length,
+    deportivas: deportivasList.length,
+    rapidas: rapidasList.length,
+  };
+
+  const totalRegistros =
+    notasList.length + medicasList.length + deportivasList.length + rapidasList.length;
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-10">
@@ -354,42 +375,137 @@ function ClinicaContent() {
           </div>
           <div>
             <h1 className="text-4xl font-black text-science-900 tracking-tight">Mi Salud</h1>
-            <p className="text-science-500 font-medium mt-1">Historial de notas clínicas</p>
+            <p className="text-science-500 font-medium mt-1">Historial de notas clínicas, fichas y consultas</p>
           </div>
         </div>
 
-        {notasList.length > 0 && (
+        {totalRegistros > 0 && (
           <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-xl border border-science-100 shadow-sm w-fit">
-            <span className="text-xs font-bold text-science-400 uppercase tracking-widest">Total Notas:</span>
-            <span className="text-xs font-black text-primary bg-primary/10 px-2 py-0.5 rounded-md">{notasList.length}</span>
+            <span className="text-xs font-bold text-science-400 uppercase tracking-widest">Total Registros:</span>
+            <span className="text-xs font-black text-primary bg-primary/10 px-2 py-0.5 rounded-md">{totalRegistros}</span>
           </div>
         )}
       </div>
+
+      {/* Tabs */}
+      {!loading && !error && (
+        <div className="flex bg-white p-1.5 rounded-2xl border border-science-100 shadow-sm overflow-x-auto gap-1 w-full sm:w-fit animate-fade-in">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const count = tabCounts[t.key] || 0;
+            const isActive = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveTab(t.key)}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all text-xs font-black uppercase tracking-widest whitespace-nowrap ${
+                  isActive
+                    ? 'bg-science-900 text-white shadow-lg shadow-science-900/10'
+                    : 'text-science-400 hover:text-science-700'
+                }`}
+              >
+                <Icon size={14} className={isActive ? 'text-primary' : ''} />
+                <span>{t.label}</span>
+                {count > 0 && (
+                  <span
+                    className={`ml-1 px-1.5 py-0.5 rounded-md text-[9px] ${
+                      isActive ? 'bg-primary text-white' : 'bg-science-50 text-science-500'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Main Content Area */}
       <div className="animate-fade-in [animation-delay:0.1s]">
         {loading ? (
           <div className="flex flex-col items-center justify-center py-20 bg-white rounded-[2rem] border border-science-100">
             <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin mb-4" />
-            <p className="text-science-400 font-black text-[10px] uppercase tracking-[0.3em]">Accediendo a tus notas clínicas...</p>
+            <p className="text-science-400 font-black text-[10px] uppercase tracking-[0.3em]">Accediendo a tu historial clínico...</p>
           </div>
         ) : error ? (
           <div className="p-8 rounded-[2rem] bg-red-50 border border-red-100 flex items-center gap-4 text-red-600">
             <AlertCircle size={24} />
             <p className="font-bold">{error}</p>
           </div>
-        ) : notasList.length === 0 ? (
-          <div className="text-center py-24 bg-white rounded-[2rem] border border-science-100 border-dashed">
-            <div className="w-20 h-20 bg-science-50 rounded-full flex items-center justify-center mx-auto mb-6">
-              <HistoryIcon size={40} className="text-science-100" />
+        ) : activeTab === 'notas' ? (
+          notasList.length === 0 ? (
+            <div className="text-center py-24 bg-white rounded-[2rem] border border-science-100 border-dashed">
+              <div className="w-20 h-20 bg-science-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                <HistoryIcon size={40} className="text-science-100" />
+              </div>
+              <h3 className="text-xl font-black text-science-900 mb-2">Sin Notas Clínicas</h3>
+              <p className="text-science-400 font-medium">Aún no tienes notas clínicas registradas en el sistema.</p>
             </div>
-            <h3 className="text-xl font-black text-science-900 mb-2">Sin Notas Clínicas</h3>
-            <p className="text-science-400 font-medium">Aún no tienes notas clínicas registradas en el sistema.</p>
+          ) : (
+            <div className="space-y-4">
+              {notasList.map(nota => (
+                <NotaClinicaCard key={nota.id} nota={nota} />
+              ))}
+            </div>
+          )
+        ) : activeTab === 'medicas' ? (
+          medicasList.length === 0 ? (
+            <div className="text-center py-24 bg-white rounded-[2rem] border border-science-100 border-dashed">
+              <Stethoscope size={40} className="mx-auto text-science-200 mb-4" />
+              <h3 className="text-xl font-black text-science-900 mb-2">Sin Fichas Médicas</h3>
+              <p className="text-science-400 font-medium">Aún no tienes fichas médicas registradas.</p>
+            </div>
+          ) : (
+            <div>
+              {medicasList.map((record) => (
+                <RecordCard
+                  key={record.id}
+                  record={record}
+                  tipo="medica"
+                  renderSummary={(r) => <SummaryMedica record={r} />}
+                  renderDetail={(r) => <DetailMedica record={r} />}
+                />
+              ))}
+            </div>
+          )
+        ) : activeTab === 'deportivas' ? (
+          deportivasList.length === 0 ? (
+            <div className="text-center py-24 bg-white rounded-[2rem] border border-science-100 border-dashed">
+              <Dumbbell size={40} className="mx-auto text-science-200 mb-4" />
+              <h3 className="text-xl font-black text-science-900 mb-2">Sin Fichas Deportivas</h3>
+              <p className="text-science-400 font-medium">Aún no tienes evaluaciones deportivas registradas.</p>
+            </div>
+          ) : (
+            <div>
+              {deportivasList.map((record) => (
+                <RecordCard
+                  key={record.id}
+                  record={record}
+                  tipo="deportiva"
+                  renderSummary={(r) => <SummaryDeportiva record={r} />}
+                  renderDetail={(r) => <DetailDeportiva record={r} />}
+                />
+              ))}
+            </div>
+          )
+        ) : rapidasList.length === 0 ? (
+          <div className="text-center py-24 bg-white rounded-[2rem] border border-science-100 border-dashed">
+            <Zap size={40} className="mx-auto text-science-200 mb-4" />
+            <h3 className="text-xl font-black text-science-900 mb-2">Sin Consultas Rápidas</h3>
+            <p className="text-science-400 font-medium">Aún no tienes consultas rápidas registradas.</p>
           </div>
         ) : (
-          <div className="space-y-4">
-            {notasList.map(nota => (
-              <NotaClinicaCard key={nota.id} nota={nota} />
+          <div>
+            {rapidasList.map((record) => (
+              <RecordCard
+                key={record.id}
+                record={record}
+                tipo="rapida"
+                renderSummary={(r) => <SummaryRapida record={r} />}
+                renderDetail={(r) => <DetailRapida record={r} />}
+              />
             ))}
           </div>
         )}

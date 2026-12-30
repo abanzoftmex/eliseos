@@ -1,10 +1,1253 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model — Elíseos Box & Fitness (RBAC v2)
+// ===============================================================
+//
+// Authority source:
+//   - Firebase Auth (`request.auth != null`) identifies staff accounts.
+//   - Custom Claim `request.auth.token.isMaster == true` identifies MASTER
+//     accounts (full access guaranteed).
+//   - Document `users/{uid}` stores active state (`activo != false`) and
+//     v2 permission map (`permissions: { '<module>.<action>': true }`).
+//   - Portal users (`portalUserCredentials`, `portalUserOtp`,
+//     `portalUserSessions`) are managed strictly server-side via Admin SDK.
+//
+// System / Auth / RBAC Collections:
+//   - users/{uid}:
+//       Protected (Admin SDK only): isMaster, permissions,
+//       permissionModelVersion, permissionTemplate, rol, role, activo,
+//       directorioId, sistemas.
+//       Self-updatable profile fields: nombre (string 1..120),
+//       actualizadoEl (timestamp|ISO string), updatedAt (timestamp|ISO string),
+//       foto (null | '' | http(s) URL <= 2048).
+//   - directorio/{dirId}: Staff directory; server-only writes.
+//   - permissionAuditLogs/{logId}: Immutable RBAC audit logs; MASTER read only.
+//   - authRecoveryQueue/{opId}: Auth recovery queue; MASTER read only.
+//   - roles/{roleId}: Legacy finanzas role definitions; active staff read,
+//       MASTER write.
+//   - portalUserCredentials/{id}, portalUserOtp/{id}, portalUserSessions/{id},
+//     memberAccessAuditLogs/{logId}, nominasCoaches/{nominaId} (+ auditoria),
+//     coachTarifas/{tarifaId} (+ historial), cuposPorFecha/{lockId},
+//     accesosLocks/{lockId}, integrationSyncLocks/{lockId}:
+//       Server-only (Admin SDK); denied to all client SDK callers.
+//
+// Operational Collections (v2 permission-gated):
+//   - clientes/{clienteId}, atletas/{atletaId}: Member records and nested
+//       subcollections: cargos, paquetesAsignados, productosAsignados,
+//       clasesAsignadas, notasClinicas, stripeCheckouts (server-only).
+//   - Collection group reads: paquetesAsignados, productosAsignados,
+//       clasesAsignadas.
+//   - consultas, consultasRapidas, consultasNormales, consultasAtleta,
+//       consultasDeportivas, historialClinico, citas: Clinical evaluations
+//       and appointments (clienteId/createdAt immutable on update).
+//   - notas: Client internal notes (clienteId, clienteNombre, contenido,
+//       autor, createdAt, updatedAt).
+//   - pasaportes/{passportId}: Sports passport and subcollections:
+//       sellos, composicionCorporal, recompensas.
+//   - packages, paquetes: Membership/package catalog.
+//   - userPackages: Legacy package assignments.
+//   - productos: Product catalog & inventory.
+//   - clases: Classes & schedules.
+//   - ventas: Point-of-sale transactions.
+//   - accesos: Check-in / QR access log (append-only from authorized staff).
+//   - transactions: Financial income/expense transactions.
+//   - payments: Payments attached to financial transactions.
+//   - recurringExpenses: Recurring financial expenses.
+//   - concepts, subconcepts, descriptions, generals, providers:
+//       Financial catalogs.
+//   - monthly_carryover: Monthly balance carryover records.
+//   - logs: Financial activity audit logs (append-only).
+//   - settings: Financial settings (e.g., settings/emails).
+//   - sucursales: Branch catalog (active staff read, MASTER write).
+//   - shortUrls/{code}: Short code -> { consultaId, type, createdAt, views }.
+//       Server-only creation/resolution/deletion via Admin SDK (/f/[code],
+//       /api/s/create, /api/s/delete); read restricted to clinical staff.
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Permitir lectura y escritura para el funcionamiento de la aplicación y APIs
+
+    // ===============================================================
+    // Authentication & RBAC Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isMaster() {
+      return isAuthenticated() && request.auth.token.get('isMaster', false) == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return isAuthenticated() && exists(userDocPath());
+    }
+
+    function isActiveStaff() {
+      return isMaster() || (
+        hasUserDoc() &&
+        get(userDocPath()).data.get('activo', true) != false
+      );
+    }
+
+    function permTrue(perms, perm) {
+      return perms.get(perm, false) == true;
+    }
+
+    function staffHasPerm(perm) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        permTrue(perms, perm);
+    }
+
+    function staffHasAny2(p1, p2) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (permTrue(perms, p1) || permTrue(perms, p2));
+    }
+
+    function staffHasAny3(p1, p2, p3) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (permTrue(perms, p1) || permTrue(perms, p2) || permTrue(perms, p3));
+    }
+
+    function staffHasAny4(p1, p2, p3, p4) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (
+          permTrue(perms, p1) ||
+          permTrue(perms, p2) ||
+          permTrue(perms, p3) ||
+          permTrue(perms, p4)
+        );
+    }
+
+    function staffHasAny5(p1, p2, p3, p4, p5) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (
+          permTrue(perms, p1) ||
+          permTrue(perms, p2) ||
+          permTrue(perms, p3) ||
+          permTrue(perms, p4) ||
+          permTrue(perms, p5)
+        );
+    }
+
+    function hasPermission(perm) {
+      return isMaster() || (hasUserDoc() && staffHasPerm(perm));
+    }
+
+    function hasAny2(p1, p2) {
+      return isMaster() || (hasUserDoc() && staffHasAny2(p1, p2));
+    }
+
+    function hasAny3(p1, p2, p3) {
+      return isMaster() || (hasUserDoc() && staffHasAny3(p1, p2, p3));
+    }
+
+    function hasAny4(p1, p2, p3, p4) {
+      return isMaster() || (hasUserDoc() && staffHasAny4(p1, p2, p3, p4));
+    }
+
+    function hasAny5(p1, p2, p3, p4, p5) {
+      return isMaster() || (hasUserDoc() && staffHasAny5(p1, p2, p3, p4, p5));
+    }
+
+    // ===============================================================
+    // Generic Data Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        url.matches('^https?://.*');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 40 &&
+        dateStr.matches('^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}.*Z?)?$');
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidOptString(data, field, minLen, maxLen) {
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() >= minLen && v.size() <= maxLen);
+    }
+
+    function isValidOptEmail(data, field) {
+      let v = data.get(field, null);
+      return v == null || v == '' || isValidEmail(v);
+    }
+
+    function isValidOptUrl(data, field) {
+      let v = data.get(field, null);
+      return v == null || v == '' || isValidUrl(v);
+    }
+
+    function isValidOptBool(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is bool;
+    }
+
+    function isValidOptDateOrTimestamp(data, field) {
+      let v = data.get(field, null);
+      return v == null || isValidDateOrTimestamp(v);
+    }
+
+    function isValidOptNonNegNumber(data, field, maxVal) {
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= 0 && v <= maxVal);
+    }
+
+    function isValidOptNumberRange(data, field, minVal, maxVal) {
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= minVal && v <= maxVal);
+    }
+
+    function isValidOptList(data, field, maxSize) {
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() <= maxSize);
+    }
+
+    function isValidOptMap(data, field, maxKeys) {
+      let v = data.get(field, null);
+      return v == null || (v is map && v.keys().size() <= maxKeys);
+    }
+
+    function immutableField(field) {
+      return !(field in resource.data) ||
+        (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    function immutableCreatedAt() {
+      return immutableField('createdAt') && immutableField('creadoEl');
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update rules)
+    // ===============================================================
+
+    // Users: client-side self-service profile update only (no RBAC fields)
+    function isValidUserProfileUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return changed.size() > 0 &&
+        changed.hasOnly(['nombre', 'actualizadoEl', 'updatedAt', 'foto']) &&
+        !changed.hasAny([
+          'isMaster',
+          'permissions',
+          'permissionModelVersion',
+          'permissionTemplate',
+          'rol',
+          'role',
+          'activo',
+          'directorioId',
+          'sistemas'
+        ]) &&
+        (!changed.hasAny(['nombre']) || (
+          'nombre' in data &&
+          data.nombre is string &&
+          data.nombre.size() >= 1 &&
+          data.nombre.size() <= 120
+        )) &&
+        (!changed.hasAny(['actualizadoEl']) || (
+          'actualizadoEl' in data && isValidDateOrTimestamp(data.actualizadoEl)
+        )) &&
+        (!changed.hasAny(['updatedAt']) || (
+          'updatedAt' in data && isValidDateOrTimestamp(data.updatedAt)
+        )) &&
+        (!changed.hasAny(['foto']) || (
+          !('foto' in data) ||
+          data.foto == null ||
+          data.foto == '' ||
+          isValidUrl(data.foto)
+        ));
+    }
+
+    function isValidRoleDoc(data) {
+      return data is map &&
+        data.keys().size() <= 20 &&
+        isValidOptString(data, 'name', 1, 100) &&
+        isValidOptString(data, 'description', 0, 500) &&
+        isValidOptMap(data, 'permissions', 100) &&
+        isValidOptDateOrTimestamp(data, 'updatedAt') &&
+        isValidOptDateOrTimestamp(data, 'createdAt');
+    }
+
+    function isValidOperationalDoc(data, maxKeys) {
+      return data is map &&
+        data.keys().size() <= maxKeys &&
+        isValidOptDateOrTimestamp(data, 'createdAt') &&
+        isValidOptDateOrTimestamp(data, 'updatedAt') &&
+        isValidOptDateOrTimestamp(data, 'creadoEl') &&
+        isValidOptDateOrTimestamp(data, 'actualizadoEl');
+    }
+
+    function hasNoPrivilegedMemberFields(keys) {
+      return !keys.hasAny([
+        'isMaster',
+        'permissions',
+        'permissionModelVersion',
+        'permissionTemplate',
+        'rol',
+        'role',
+        'qrToken',
+        'portalAccessEnabled',
+        'passwordHash',
+        'salt'
+      ]);
+    }
+
+    function canUpdateMemberFields() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return hasNoPrivilegedMemberFields(changed) &&
+        (!changed.hasAny(['status', 'activo']) || hasPermission('clientes.access.manage'));
+    }
+
+    function isValidMemberDoc(data) {
+      return isValidOperationalDoc(data, 120) &&
+        isValidOptString(data, 'nombre', 0, 150) &&
+        isValidOptString(data, 'apellidos', 0, 150) &&
+        isValidOptString(data, 'apellidoPaterno', 0, 100) &&
+        isValidOptString(data, 'apellidoMaterno', 0, 100) &&
+        isValidOptEmail(data, 'email') &&
+        isValidOptEmail(data, 'correo') &&
+        isValidOptString(data, 'telefono', 0, 40) &&
+        isValidOptString(data, 'contacto', 0, 60) &&
+        isValidOptString(data, 'contactoEmergencia', 0, 120) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptBool(data, 'activo') &&
+        isValidOptUrl(data, 'foto') &&
+        isValidOptUrl(data, 'photoURL') &&
+        isValidOptString(data, 'observaciones', 0, 5000);
+    }
+
+    function isValidCargoDoc(data) {
+      return isValidOperationalDoc(data, 60) &&
+        isValidOptNonNegNumber(data, 'monto', 100000000) &&
+        isValidOptNonNegNumber(data, 'amount', 100000000) &&
+        isValidOptNonNegNumber(data, 'total', 100000000) &&
+        isValidOptNonNegNumber(data, 'saldo', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalPagado', 100000000) &&
+        isValidOptNonNegNumber(data, 'montoPagado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalValidado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalReportado', 100000000) &&
+        isValidOptString(data, 'estatus', 0, 40) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptString(data, 'estado', 0, 40) &&
+        isValidOptBool(data, 'isPaid') &&
+        isValidOptBool(data, 'paymentPendingValidation') &&
+        isValidOptString(data, 'concepto', 0, 300) &&
+        isValidOptString(data, 'descripcion', 0, 1000) &&
+        isValidOptString(data, 'tipo', 0, 60) &&
+        isValidOptString(data, 'ventaId', 0, 128) &&
+        isValidOptList(data, 'items', 200) &&
+        isValidOptList(data, 'abonos', 200) &&
+        isValidOptList(data, 'abonosReportados', 200) &&
+        isValidOptList(data, 'pagos', 200);
+    }
+
+    function isValidAssignmentDoc(data) {
+      return isValidOperationalDoc(data, 80) &&
+        isValidOptNonNegNumber(data, 'precio', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioOriginal', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioFinal', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioTotal', 100000000) &&
+        isValidOptNumberRange(data, 'descuentoPorcentaje', 0, 100) &&
+        isValidOptNonNegNumber(data, 'monto', 100000000) &&
+        isValidOptNonNegNumber(data, 'montoPagado', 100000000) &&
+        isValidOptNonNegNumber(data, 'total', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalValidado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalReportado', 100000000) &&
+        isValidOptBool(data, 'isPaid') &&
+        isValidOptNonNegNumber(data, 'cantidad', 100000) &&
+        isValidOptNonNegNumber(data, 'numeroServicios', 100000) &&
+        isValidOptNonNegNumber(data, 'sesionesUsadas', 100000) &&
+        isValidOptNonNegNumber(data, 'sesionesTotales', 100000) &&
+        isValidOptNonNegNumber(data, 'validityDays', 3650) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptString(data, 'estado', 0, 40) &&
+        isValidOptString(data, 'estadoPago', 0, 40) &&
+        isValidOptString(data, 'userId', 0, 128) &&
+        isValidOptString(data, 'clienteId', 0, 128) &&
+        isValidOptList(data, 'abonos', 200) &&
+        isValidOptList(data, 'abonosReportados', 200) &&
+        isValidOptList(data, 'asistencias', 500) &&
+        isValidOptList(data, 'sessionsTaken', 500);
+    }
+
+    function isValidClinicalNoteDoc(data) {
+      return isValidOperationalDoc(data, 60) &&
+        isValidOptString(data, 'titulo', 0, 200) &&
+        isValidOptString(data, 'contenido', 0, 20000) &&
+        isValidOptString(data, 'nota', 0, 20000) &&
+        isValidOptString(data, 'observaciones', 0, 10000) &&
+        isValidOptString(data, 'userId', 0, 128) &&
+        isValidOptString(data, 'clienteId', 0, 128) &&
+        isValidOptString(data, 'autor', 0, 150) &&
+        isValidOptList(data, 'adjuntos', 50);
+    }
+
+    // Dynamic clinical evaluation forms (consultas* / historialClinico / citas)
+    function isValidClinicalDoc(data) {
+      return isValidOperationalDoc(data, 200) &&
+        isValidOptString(data, 'clienteId', 0, 128) &&
+        isValidOptString(data, 'userId', 0, 128) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptString(data, 'tipo', 0, 60) &&
+        isValidOptString(data, 'type', 0, 60) &&
+        isValidOptString(data, 'notas', 0, 20000) &&
+        isValidOptString(data, 'observaciones', 0, 20000) &&
+        isValidOptMap(data, 'answers', 250);
+    }
+
+    function isValidNotaDoc(data) {
+      return hasRequiredFields(['clienteId', 'contenido']) &&
+        hasOnlyAllowedFields([
+          'clienteId',
+          'clienteNombre',
+          'contenido',
+          'autor',
+          'autorId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.clienteId is string && data.clienteId.size() >= 1 && data.clienteId.size() <= 128 &&
+        data.contenido is string && data.contenido.size() >= 1 && data.contenido.size() <= 5000 &&
+        isValidOptString(data, 'clienteNombre', 0, 200) &&
+        isValidOptString(data, 'autor', 0, 150) &&
+        isValidOptString(data, 'autorId', 0, 128) &&
+        isValidOptDateOrTimestamp(data, 'createdAt') &&
+        isValidOptDateOrTimestamp(data, 'updatedAt');
+    }
+
+    function isValidCatalogProductDoc(data) {
+      return isValidOperationalDoc(data, 60) &&
+        isValidOptString(data, 'nombre', 0, 200) &&
+        isValidOptString(data, 'name', 0, 200) &&
+        isValidOptString(data, 'descripcion', 0, 4000) &&
+        isValidOptString(data, 'description', 0, 4000) &&
+        isValidOptNonNegNumber(data, 'precio', 100000000) &&
+        isValidOptNonNegNumber(data, 'price', 100000000) &&
+        isValidOptNonNegNumber(data, 'stock', 10000000) &&
+        isValidOptNonNegNumber(data, 'inventarioInicial', 10000000) &&
+        isValidOptNonNegNumber(data, 'inventarioActual', 10000000) &&
+        isValidOptNonNegNumber(data, 'cantidad', 10000000) &&
+        isValidOptNonNegNumber(data, 'sesiones', 100000) &&
+        isValidOptBool(data, 'activo') &&
+        isValidOptBool(data, 'active') &&
+        isValidOptUrl(data, 'imagen') &&
+        isValidOptUrl(data, 'imageUrl');
+    }
+
+    function isValidClaseDoc(data) {
+      return isValidOperationalDoc(data, 80) &&
+        isValidOptString(data, 'nombre', 0, 200) &&
+        isValidOptString(data, 'descripcion', 0, 4000) &&
+        isValidOptString(data, 'ubicacion', 0, 200) &&
+        isValidOptString(data, 'instructorId', 0, 128) &&
+        isValidOptString(data, 'instructor', 0, 150) &&
+        isValidOptNonNegNumber(data, 'precio', 100000000) &&
+        isValidOptNonNegNumber(data, 'cupo', 10000) &&
+        isValidOptNonNegNumber(data, 'cupoMaximo', 10000) &&
+        isValidOptList(data, 'diasSemana', 7) &&
+        isValidOptList(data, 'participantes', 1000) &&
+        isValidOptBool(data, 'activo');
+    }
+
+    function isValidVentaDoc(data) {
+      return isValidOperationalDoc(data, 60) &&
+        isValidOptNonNegNumber(data, 'total', 100000000) &&
+        isValidOptNonNegNumber(data, 'subtotal', 100000000) &&
+        isValidOptNonNegNumber(data, 'descuento', 100000000) &&
+        isValidOptNonNegNumber(data, 'monto', 100000000) &&
+        isValidOptString(data, 'metodoPago', 0, 60) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptString(data, 'estado', 0, 40) &&
+        isValidOptString(data, 'clienteId', 0, 128) &&
+        isValidOptString(data, 'userId', 0, 128) &&
+        isValidOptList(data, 'items', 200) &&
+        isValidOptList(data, 'productos', 200) &&
+        isValidOptDateOrTimestamp(data, 'date');
+    }
+
+    function isValidAccesoDoc(data) {
+      return isValidOperationalDoc(data, 40) &&
+        isValidOptString(data, 'userId', 0, 128) &&
+        isValidOptString(data, 'clienteId', 0, 128) &&
+        isValidOptString(data, 'userType', 0, 30) &&
+        isValidOptString(data, 'sucursalId', 0, 128) &&
+        isValidOptString(data, 'metodo', 0, 40) &&
+        isValidOptString(data, 'notas', 0, 1000) &&
+        isValidOptDateOrTimestamp(data, 'fecha') &&
+        isValidOptDateOrTimestamp(data, 'timestamp');
+    }
+
+    function isValidTransactionDoc(data) {
+      return isValidOperationalDoc(data, 80) &&
+        isValidOptString(data, 'type', 0, 40) &&
+        isValidOptString(data, 'status', 0, 40) &&
+        isValidOptString(data, 'description', 0, 2000) &&
+        isValidOptString(data, 'descripcion', 0, 2000) &&
+        isValidOptNonNegNumber(data, 'amount', 1000000000) &&
+        isValidOptNonNegNumber(data, 'totalPaid', 1000000000) &&
+        isValidOptNumberRange(data, 'balance', -1000000000, 1000000000) &&
+        isValidOptList(data, 'payments', 200) &&
+        isValidOptList(data, 'attachments', 50);
+    }
+
+    function isValidPaymentDoc(data) {
+      return isValidOperationalDoc(data, 50) &&
+        isValidOptString(data, 'transactionId', 1, 128) &&
+        isValidOptNonNegNumber(data, 'amount', 1000000000) &&
+        isValidOptString(data, 'method', 0, 60) &&
+        isValidOptString(data, 'notes', 0, 2000) &&
+        isValidOptString(data, 'reference', 0, 200) &&
+        isValidOptList(data, 'attachments', 50);
+    }
+
+    function isValidFinanzasCatalogDoc(data) {
+      return isValidOperationalDoc(data, 40) &&
+        isValidOptString(data, 'name', 0, 200) &&
+        isValidOptString(data, 'nombre', 0, 200) &&
+        isValidOptString(data, 'description', 0, 1000) &&
+        isValidOptString(data, 'generalId', 0, 128) &&
+        isValidOptString(data, 'conceptId', 0, 128) &&
+        isValidOptString(data, 'subconceptId', 0, 128) &&
+        isValidOptEmail(data, 'email') &&
+        isValidOptString(data, 'phone', 0, 40) &&
+        isValidOptString(data, 'rfc', 0, 30) &&
+        isValidOptBool(data, 'isActive');
+    }
+
+    function isValidCarryoverDoc(data) {
+      return hasRequiredFields(['year', 'month', 'saldoArrastre']) &&
+        hasOnlyAllowedFields([
+          'year',
+          'month',
+          'previousYear',
+          'previousMonth',
+          'totalIngresos',
+          'arrastePrevio',
+          'totalGastosPagados',
+          'saldoArrastre',
+          'calculatedAt',
+          'transactionsCount'
+        ]) &&
+        data.year is int && data.year >= 2000 && data.year <= 2100 &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        isValidOptNumberRange(data, 'previousYear', 1999, 2100) &&
+        isValidOptNumberRange(data, 'previousMonth', 1, 12) &&
+        isValidOptNumberRange(data, 'totalIngresos', -1000000000, 1000000000) &&
+        isValidOptNumberRange(data, 'arrastePrevio', -1000000000, 1000000000) &&
+        isValidOptNumberRange(data, 'totalGastosPagados', -1000000000, 1000000000) &&
+        data.saldoArrastre is number && data.saldoArrastre >= 0 && data.saldoArrastre <= 1000000000 &&
+        isValidOptNumberRange(data, 'transactionsCount', 0, 1000000) &&
+        isValidOptDateOrTimestamp(data, 'calculatedAt');
+    }
+
+    function isValidLogDoc(data) {
+      return data is map &&
+        data.keys().size() <= 40 &&
+        isValidOptString(data, 'action', 0, 100) &&
+        isValidOptString(data, 'entity', 0, 100) &&
+        isValidOptString(data, 'entityId', 0, 128) &&
+        isValidOptString(data, 'message', 0, 2000) &&
+        isValidOptString(data, 'reason', 0, 1000) &&
+        isValidOptDateOrTimestamp(data, 'timestamp');
+    }
+
+    function isValidSettingsDoc(data) {
+      return data is map &&
+        data.keys().size() <= 30 &&
+        isValidOptList(data, 'adminEmails', 50) &&
+        isValidOptList(data, 'accountantEmails', 50) &&
+        isValidOptEmail(data, 'adminEmail') &&
+        isValidOptEmail(data, 'accountantEmail') &&
+        isValidOptDateOrTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // System / Auth / RBAC / Audit Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || hasAny2('configuracion.view', 'directorio.view');
+      allow create, delete: if false; // Admin SDK only
+      allow update: if isOwner(uid) && isActiveStaff() && isValidUserProfileUpdate();
+    }
+
+    match /directorio/{dirId} {
+      allow read: if hasAny4('directorio.view', 'clases.create', 'clases.edit', 'dashboard.view');
+      allow create, update, delete: if false; // Admin SDK only (/api/directorio/*)
+    }
+
+    match /permissionAuditLogs/{logId} {
+      allow read: if isMaster();
+      allow create, update, delete: if false; // Admin SDK only
+    }
+
+    match /authRecoveryQueue/{opId} {
+      allow read: if isMaster();
+      allow create, update, delete: if false; // Admin SDK only
+    }
+
+    match /roles/{roleId} {
+      allow read: if isActiveStaff();
+      allow create, update: if isMaster() && isValidRoleDoc(request.resource.data);
+      allow delete: if isMaster();
+    }
+
+    // Colecciones 100% server-only (Admin SDK): Portal, Auditoría, Nóminas, Tarifas y Locks
+    match /portalUserCredentials/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalUserOtp/{docId} {
+      allow read, write: if false;
+    }
+
+    match /portalUserSessions/{docId} {
+      allow read, write: if false;
+    }
+
+    match /memberAccessAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /nominasCoaches/{nominaId} {
+      allow read, write: if false;
+
+      match /auditoria/{auditId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /coachTarifas/{tarifaId} {
+      allow read, write: if false;
+
+      match /historial/{histId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /cuposPorFecha/{lockId} {
+      allow read, write: if false;
+    }
+
+    match /accesosLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    match /integrationSyncLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Members (clientes & atletas) + Subcollections + CollectionGroups
+    // ===============================================================
+
+    match /clientes/{clienteId} {
+      allow read: if hasAny4('clientes.view', 'finanzas.configuracion.manage', 'ventas.create', 'dashboard.view');
+      allow create: if hasPermission('clientes.create') &&
+        isValidMemberDoc(request.resource.data) &&
+        hasNoPrivilegedMemberFields(request.resource.data.keys());
+      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+        canUpdateMemberFields() &&
+        immutableCreatedAt() &&
+        isValidMemberDoc(request.resource.data);
+      allow delete: if hasPermission('clientes.delete');
+
+      match /cargos/{cargoId} {
+        allow read: if hasAny2('clientes.account.view', 'finanzas.cuentasPorCobrar.manage');
+        allow create: if hasAny3('ventas.create', 'paquetes.assign', 'productos.assign') &&
+          isValidCargoDoc(request.resource.data) &&
+          (!('montoPagado' in request.resource.data) || request.resource.data.montoPagado == 0) &&
+          (!('totalValidado' in request.resource.data) || request.resource.data.totalValidado == 0) &&
+          (!('isPaid' in request.resource.data) || request.resource.data.isPaid == false);
+        allow update: if hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage') &&
+          isValidCargoDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasAny2('ventas.cancel', 'finanzas.movimientos.delete');
+      }
+
+      match /paquetesAsignados/{assignmentId} {
+        allow read: if hasAny4('clientes.view', 'paquetes.view', 'paquetes.assign', 'finanzas.cuentasPorCobrar.manage');
+        allow create: if hasAny2('paquetes.assign', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny4('paquetes.assign', 'ventas.create', 'finanzas.abonos.validate', 'accesos.register') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['montoPagado']) ||
+            hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage')
+          );
+        allow delete: if hasAny2('paquetes.assign', 'ventas.cancel');
+      }
+
+      match /productosAsignados/{assignmentId} {
+        allow read: if hasAny4('clientes.view', 'productos.view', 'productos.assign', 'clientes.account.view');
+        allow create: if hasAny2('productos.assign', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny3('productos.assign', 'ventas.create', 'finanzas.abonos.validate') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasAny2('productos.assign', 'ventas.cancel');
+      }
+
+      match /clasesAsignadas/{assignmentId} {
+        allow read: if hasAny5('clientes.view', 'clases.view', 'clases.enrollments.manage', 'clientes.account.view', 'clientes.history.view');
+        allow create: if hasAny2('clases.enrollments.manage', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny3('clases.enrollments.manage', 'clases.attendance.manage', 'finanzas.abonos.validate') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalValidado', 'isPaid']) ||
+            hasPermission('finanzas.abonos.validate')
+          );
+        allow delete: if hasPermission('clases.enrollments.manage');
+      }
+
+      match /notasClinicas/{notaId} {
+        allow read: if hasPermission('clientes.clinical.view');
+        allow create: if hasPermission('clientes.clinical.edit') &&
+          isValidClinicalNoteDoc(request.resource.data);
+        allow update: if hasPermission('clientes.clinical.edit') &&
+          isValidClinicalNoteDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasPermission('clientes.clinical.edit');
+      }
+
+      match /stripeCheckouts/{sessionId} {
+        allow read, write: if false; // Server-only (Admin SDK / Stripe webhooks)
+      }
+    }
+
+    match /atletas/{atletaId} {
+      allow read: if hasAny4('clientes.view', 'finanzas.configuracion.manage', 'ventas.create', 'dashboard.view');
+      allow create: if hasPermission('clientes.create') &&
+        isValidMemberDoc(request.resource.data) &&
+        hasNoPrivilegedMemberFields(request.resource.data.keys());
+      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+        canUpdateMemberFields() &&
+        immutableCreatedAt() &&
+        isValidMemberDoc(request.resource.data);
+      allow delete: if hasPermission('clientes.delete');
+
+      match /cargos/{cargoId} {
+        allow read: if hasAny2('clientes.account.view', 'finanzas.cuentasPorCobrar.manage');
+        allow create: if hasAny3('ventas.create', 'paquetes.assign', 'productos.assign') &&
+          isValidCargoDoc(request.resource.data) &&
+          (!('montoPagado' in request.resource.data) || request.resource.data.montoPagado == 0) &&
+          (!('totalValidado' in request.resource.data) || request.resource.data.totalValidado == 0) &&
+          (!('isPaid' in request.resource.data) || request.resource.data.isPaid == false);
+        allow update: if hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage') &&
+          isValidCargoDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasAny2('ventas.cancel', 'finanzas.movimientos.delete');
+      }
+
+      match /paquetesAsignados/{assignmentId} {
+        allow read: if hasAny4('clientes.view', 'paquetes.view', 'paquetes.assign', 'finanzas.cuentasPorCobrar.manage');
+        allow create: if hasAny2('paquetes.assign', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny4('paquetes.assign', 'ventas.create', 'finanzas.abonos.validate', 'accesos.register') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['montoPagado']) ||
+            hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage')
+          );
+        allow delete: if hasAny2('paquetes.assign', 'ventas.cancel');
+      }
+
+      match /productosAsignados/{assignmentId} {
+        allow read: if hasAny4('clientes.view', 'productos.view', 'productos.assign', 'clientes.account.view');
+        allow create: if hasAny2('productos.assign', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny3('productos.assign', 'ventas.create', 'finanzas.abonos.validate') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasAny2('productos.assign', 'ventas.cancel');
+      }
+
+      match /clasesAsignadas/{assignmentId} {
+        allow read: if hasAny5('clientes.view', 'clases.view', 'clases.enrollments.manage', 'clientes.account.view', 'clientes.history.view');
+        allow create: if hasAny2('clases.enrollments.manage', 'ventas.create') &&
+          isValidAssignmentDoc(request.resource.data);
+        allow update: if hasAny3('clases.enrollments.manage', 'clases.attendance.manage', 'finanzas.abonos.validate') &&
+          isValidAssignmentDoc(request.resource.data) &&
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalValidado', 'isPaid']) ||
+            hasPermission('finanzas.abonos.validate')
+          );
+        allow delete: if hasPermission('clases.enrollments.manage');
+      }
+
+      match /notasClinicas/{notaId} {
+        allow read: if hasPermission('clientes.clinical.view');
+        allow create: if hasPermission('clientes.clinical.edit') &&
+          isValidClinicalNoteDoc(request.resource.data);
+        allow update: if hasPermission('clientes.clinical.edit') &&
+          isValidClinicalNoteDoc(request.resource.data) &&
+          immutableCreatedAt();
+        allow delete: if hasPermission('clientes.clinical.edit');
+      }
+
+      match /stripeCheckouts/{sessionId} {
+        allow read, write: if false; // Server-only (Admin SDK / Stripe webhooks)
+      }
+    }
+
+    // Collection group queries used by packagesService, productosService & classesService
+    match /{path=**}/paquetesAsignados/{assignmentId} {
+      allow read: if hasAny4('clientes.view', 'paquetes.view', 'paquetes.assign', 'finanzas.cuentasPorCobrar.manage');
+    }
+
+    match /{path=**}/productosAsignados/{assignmentId} {
+      allow read: if hasAny3('clientes.view', 'productos.view', 'productos.assign');
+    }
+
+    match /{path=**}/clasesAsignadas/{assignmentId} {
+      allow read: if hasAny4('clientes.view', 'clases.view', 'clases.enrollments.manage', 'clases.attendance.manage');
+    }
+
+    // ===============================================================
+    // Clinical & Notes Collections
+    // ===============================================================
+
+    match /consultas/{consultaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /consultasRapidas/{consultaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /consultasNormales/{consultaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /consultasAtleta/{consultaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /consultasDeportivas/{consultaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /historialClinico/{recordId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /citas/{citaId} {
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data);
+      allow update: if hasPermission('clientes.clinical.edit') &&
+        isValidClinicalDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasPermission('clientes.clinical.edit');
+    }
+
+    match /notas/{notaId} {
+      allow read: if hasAny2('clientes.view', 'clientes.clinical.view');
+      allow create: if hasAny2('clientes.edit', 'clientes.clinical.edit') &&
+        isValidNotaDoc(request.resource.data);
+      allow update: if hasAny2('clientes.edit', 'clientes.clinical.edit') &&
+        isValidNotaDoc(request.resource.data) &&
+        immutableCreatedAt() &&
+        immutableField('clienteId');
+      allow delete: if hasAny2('clientes.edit', 'clientes.clinical.edit');
+    }
+
+    // ===============================================================
+    // Sports Passport, Catalogs, Classes, POS & Access Control
+    // ===============================================================
+
+    match /pasaportes/{passportId} {
+      allow read: if hasAny3('clientes.passport.manage', 'clientes.view', 'accesos.qr.validate');
+      allow create: if hasPermission('clientes.passport.manage') &&
+        isValidOperationalDoc(request.resource.data, 60);
+      allow update: if hasPermission('clientes.passport.manage') &&
+        isValidOperationalDoc(request.resource.data, 60) &&
+        immutableCreatedAt() &&
+        immutableField('userId');
+      allow delete: if hasPermission('clientes.passport.manage');
+
+      match /sellos/{selloId} {
+        allow read: if hasAny3('clientes.passport.manage', 'clientes.view', 'accesos.qr.validate');
+        allow create: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 40);
+        allow update: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 40) &&
+          immutableCreatedAt();
+        allow delete: if hasPermission('clientes.passport.manage');
+      }
+
+      match /composicionCorporal/{recordId} {
+        allow read: if hasAny2('clientes.passport.manage', 'clientes.clinical.view');
+        allow create: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 60);
+        allow update: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 60) &&
+          immutableCreatedAt();
+        allow delete: if hasPermission('clientes.passport.manage');
+      }
+
+      match /recompensas/{recompensaId} {
+        allow read: if hasAny3('clientes.passport.manage', 'clientes.view', 'accesos.qr.validate');
+        allow create: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 40);
+        allow update: if hasPermission('clientes.passport.manage') &&
+          isValidOperationalDoc(request.resource.data, 40) &&
+          immutableCreatedAt();
+        allow delete: if hasPermission('clientes.passport.manage');
+      }
+    }
+
+    match /packages/{packageId} {
+      allow read: if hasAny3('paquetes.view', 'ventas.view', 'clientes.view');
+      allow create: if hasPermission('paquetes.create') &&
+        isValidCatalogProductDoc(request.resource.data);
+      allow update: if hasPermission('paquetes.edit') &&
+        isValidCatalogProductDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('paquetes.delete');
+    }
+
+    match /paquetes/{paqueteId} {
+      allow read: if hasAny3('paquetes.view', 'ventas.view', 'clientes.view');
+      allow create: if hasPermission('paquetes.create') &&
+        isValidCatalogProductDoc(request.resource.data);
+      allow update: if hasPermission('paquetes.edit') &&
+        isValidCatalogProductDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('paquetes.delete');
+    }
+
+    match /userPackages/{assignmentId} {
+      allow read: if hasAny3('paquetes.view', 'clientes.view', 'paquetes.assign');
+      allow create: if hasAny2('paquetes.assign', 'ventas.create') &&
+        isValidAssignmentDoc(request.resource.data);
+      allow update: if hasAny2('paquetes.assign', 'ventas.create') &&
+        isValidAssignmentDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasAny2('paquetes.assign', 'ventas.cancel');
+    }
+
+    match /productos/{productoId} {
+      allow read: if hasAny3('productos.view', 'ventas.view', 'clientes.view');
+      allow create: if hasPermission('productos.create') &&
+        isValidCatalogProductDoc(request.resource.data);
+      allow update: if (
+        hasAny2('productos.edit', 'productos.inventory.manage') ||
+        (
+          hasPermission('ventas.create') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inventarioInicial', 'inventarioActual', 'updatedAt'])
+        )
+      ) &&
+        immutableCreatedAt() &&
+        isValidCatalogProductDoc(request.resource.data);
+      allow delete: if hasPermission('productos.delete');
+    }
+
+    match /clases/{claseId} {
+      allow read: if hasAny4('clases.view', 'clases.calendar.view', 'dashboard.view', 'ventas.view');
+      allow create: if hasPermission('clases.create') &&
+        isValidClaseDoc(request.resource.data);
+      allow update: if hasAny3('clases.edit', 'clases.enrollments.manage', 'clases.attendance.manage') &&
+        isValidClaseDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('clases.delete');
+    }
+
+    match /ventas/{ventaId} {
+      allow read: if hasAny3('ventas.view', 'ventas.history.view', 'ventas.reports.view');
+      allow create: if hasPermission('ventas.create') &&
+        isValidVentaDoc(request.resource.data);
+      allow update: if hasPermission('ventas.cancel') &&
+        isValidVentaDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('ventas.cancel');
+    }
+
+    match /accesos/{accesoId} {
+      allow read: if hasAny3('accesos.view', 'accesos.history.view', 'clientes.history.view');
+      allow create: if hasAny2('accesos.register', 'accesos.qr.validate') &&
+        isValidAccesoDoc(request.resource.data);
+      allow update: if false; // Append-only access log
+      allow delete: if isMaster();
+    }
+
+    // ===============================================================
+    // Finanzas Module Collections
+    // ===============================================================
+
+    match /transactions/{transactionId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.reportes.view'
+      );
+      allow create: if hasAny2('finanzas.ingresos.create', 'finanzas.egresos.create') &&
+        isValidTransactionDoc(request.resource.data);
+      allow update: if hasAny3('finanzas.movimientos.edit', 'finanzas.ingresos.create', 'finanzas.egresos.create') &&
+        isValidTransactionDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.movimientos.delete');
+    }
+
+    match /payments/{paymentId} {
+      allow read: if hasAny3('finanzas.historial.view', 'finanzas.ingresos.view', 'finanzas.egresos.view');
+      allow create: if hasAny3('finanzas.ingresos.create', 'finanzas.egresos.create', 'finanzas.movimientos.edit') &&
+        isValidPaymentDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.movimientos.edit') &&
+        isValidPaymentDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.pagos.delete');
+    }
+
+    match /recurringExpenses/{expenseId} {
+      allow read: if hasAny2('finanzas.egresos.view', 'finanzas.recurrentes.manage');
+      allow create: if hasPermission('finanzas.recurrentes.manage') &&
+        isValidTransactionDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.recurrentes.manage') &&
+        isValidTransactionDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.recurrentes.manage');
+    }
+
+    match /concepts/{conceptId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.catalogos.manage'
+      );
+      allow create: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.catalogos.delete');
+    }
+
+    match /subconcepts/{subconceptId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.catalogos.manage'
+      );
+      allow create: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.catalogos.delete');
+    }
+
+    match /descriptions/{descriptionId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.catalogos.manage'
+      );
+      allow create: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.catalogos.delete');
+    }
+
+    match /generals/{generalId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.catalogos.manage'
+      );
+      allow create: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.catalogos.delete');
+    }
+
+    match /providers/{providerId} {
+      allow read: if hasAny5(
+        'finanzas.dashboard.view',
+        'finanzas.ingresos.view',
+        'finanzas.egresos.view',
+        'finanzas.historial.view',
+        'finanzas.catalogos.manage'
+      );
+      allow create: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.catalogos.manage') &&
+        isValidFinanzasCatalogDoc(request.resource.data) &&
+        immutableCreatedAt();
+      allow delete: if hasPermission('finanzas.catalogos.delete');
+    }
+
+    match /monthly_carryover/{docId} {
+      allow read: if hasAny2('finanzas.dashboard.view', 'finanzas.reportes.view');
+      allow create: if hasPermission('finanzas.reportes.view') &&
+        isValidCarryoverDoc(request.resource.data);
+      allow update: if hasPermission('finanzas.reportes.view') &&
+        isValidCarryoverDoc(request.resource.data);
+      allow delete: if isMaster();
+    }
+
+    match /logs/{logId} {
+      allow read: if hasAny2('finanzas.historial.view', 'finanzas.reportes.view');
+      allow create: if hasAny5(
+        'finanzas.ingresos.create',
+        'finanzas.egresos.create',
+        'finanzas.movimientos.edit',
+        'finanzas.movimientos.delete',
+        'finanzas.catalogos.manage'
+      ) && isValidLogDoc(request.resource.data);
+      allow update, delete: if false; // Append-only audit logs
+    }
+
+    match /settings/{settingId} {
+      allow read: if hasPermission('finanzas.configuracion.manage');
+      allow create, update: if hasPermission('finanzas.configuracion.manage') &&
+        isValidSettingsDoc(request.resource.data);
+      allow delete: if isMaster();
+    }
+
+    // ===============================================================
+    // Branches & Shared Short URLs
+    // ===============================================================
+
+    match /sucursales/{sucursalId} {
+      allow read: if isActiveStaff();
+      allow create: if isMaster() && isValidOperationalDoc(request.resource.data, 40);
+      allow update: if isMaster() &&
+        isValidOperationalDoc(request.resource.data, 40) &&
+        immutableCreatedAt();
+      allow delete: if isMaster();
+    }
+
+    match /shortUrls/{code} {
+      // Resolution (/f/[code]) and writes (/api/s/create, /api/s/delete) are 100% Admin SDK
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny Fallback
+    // ===============================================================
+
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

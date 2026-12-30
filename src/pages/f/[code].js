@@ -22,12 +22,13 @@ const SharedConsultaRedirect = () => {
 
   const resolveAndRedirect = async () => {
     try {
-      // Resolver el código corto para obtener el consultaId y tipo
-      const response = await fetch(`/api/s/${code}`);
-      
+      const response = await fetch(`/api/s/${encodeURIComponent(code)}`);
+
       if (!response.ok) {
-        if (response.status === 404) {
-          setError('Consulta no encontrada o el enlace ha expirado');
+        if (response.status === 429) {
+          setError('Demasiados intentos. Intenta nuevamente más tarde.');
+        } else if (response.status === 404) {
+          setError('Enlace no encontrado, expirado o revocado.');
         } else {
           setError('Error al cargar la consulta');
         }
@@ -36,11 +37,10 @@ const SharedConsultaRedirect = () => {
 
       const { type } = await response.json();
 
-      // Redirigir a la página correcta según el tipo
       if (type === 'atleta') {
-        router.replace(`/f/citas-deportivas/${code}`);
+        router.replace(`/f/citas-deportivas/${encodeURIComponent(code)}`);
       } else {
-        router.replace(`/f/citas/${code}`);
+        router.replace(`/f/citas/${encodeURIComponent(code)}`);
       }
     } catch (err) {
       console.error('Error resolviendo consulta:', err);
@@ -53,6 +53,7 @@ const SharedConsultaRedirect = () => {
       <>
         <Head>
           <title>Error - Elíseos Box & Fitness</title>
+          <meta name="robots" content="noindex, nofollow" />
         </Head>
         <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-lg p-8 text-center max-w-md">
@@ -73,6 +74,7 @@ const SharedConsultaRedirect = () => {
     <>
       <Head>
         <title>Cargando Consulta - Elíseos Box & Fitness</title>
+        <meta name="robots" content="noindex, nofollow" />
       </Head>
       <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex items-center justify-center p-4">
         <div className="text-center">

@@ -1,20 +1,18 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import toast from 'react-hot-toast';
+import { confirmDialog } from '../../utils/dialogs';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCalendarAlt, faChevronLeft, faChevronRight, faPlus, faClock, faCalendarDay } from '@fortawesome/free-solid-svg-icons';
 import Layout from '../../components/layout/Layout';
 import ClassCardTooltip from '../../components/classes/ClassCardTooltip';
 import ParticipantsSidePanel from '../../components/classes/ParticipantsSidePanel';
 import DayActivitiesSidePanel from '../../components/classes/DayActivitiesSidePanel';
-import useSucursalStore, { ALL_SUCURSALES_ID } from '../../store/sucursalStore';
 import { getClasses, deleteClass } from '../../../lib/firebase/classesService';
 
 function CalendarPage() {
   const router = useRouter();
   const { view } = router.query; // Obtener el parámetro 'view' de la URL
-  const selectedSucursal = useSucursalStore((state) => state.selectedSucursal);
-  const sucursales       = useSucursalStore((state) => state.sucursales);
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentWeek, setCurrentWeek] = useState(new Date());
@@ -106,16 +104,6 @@ function CalendarPage() {
     loadClasses();
   }, [loadClasses]);
 
-  // Filtrar clases por sucursal seleccionada
-  const filteredClassesBySucursal = useMemo(() => {
-    if (selectedSucursal === ALL_SUCURSALES_ID) {
-      return classes;
-    }
-    return classes.filter(clase => 
-      clase.sucursal === selectedSucursal
-    );
-  }, [classes, selectedSucursal]);
-
   // Scroll automático a la hora actual menos 2 horas cuando se carga o cambia la vista
   useEffect(() => {
     if (viewMode === 'week' && calendarScrollRef.current && !loading) {
@@ -169,7 +157,7 @@ function CalendarPage() {
     
     console.log(`Buscando clases para el día: ${dateString}`);
     
-    const filteredClasses = filteredClassesBySucursal.filter(clase => {
+    const filteredClasses = classes.filter(clase => {
       // 1. Clases recurrentes (grupales) - verificar día de la semana
       if (clase.diasSemana && clase.diasSemana.length > 0) {
         const isRecurring = clase.diasSemana.some(dia => {
@@ -319,7 +307,13 @@ function CalendarPage() {
   };
 
   const handleDeleteClass = async (classId) => {
-    if (!window.confirm('¿Estás seguro de que quieres eliminar esta clase?')) return;
+    const confirmed = await confirmDialog({
+      title: '¿Eliminar clase?',
+      description: '¿Estás seguro de que quieres eliminar esta clase?',
+      confirmText: 'Eliminar',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
     
     setDeletingClass(classId);
     const loadingToast = toast.loading('Eliminando clase...');
@@ -595,7 +589,6 @@ function CalendarPage() {
                                           clase={clase}
                                           isDeleting={deletingClass === clase.id}
                                           tooltipPosition={tooltipPosition}
-                                          sucursalName={sucursales.find(s => s.id === clase.sucursal)?.name || null}
                                           onView={(clase) => router.push(`/clases/${clase.id}`)}
                                           onEdit={(clase) => router.push(`/clases/editar/${clase.id}`)}
                                           onDelete={(clase) => handleDeleteClass(clase.id)}
@@ -703,9 +696,7 @@ function CalendarPage() {
                         
                         {classCount > 0 && (
                           <div className="space-y-1">
-                            {dayClasses.slice(0, 2).map((clase) => {
-                              const sucName = sucursales.find(s => s.id === clase.sucursal)?.name || null;
-                              return (
+                            {dayClasses.slice(0, 2).map((clase) => (
                                 <div
                                   key={clase.id}
                                   className={`text-xs p-1 rounded border cursor-pointer hover:shadow-md transition-shadow ${getTypeColor(clase.tipo)}`}
@@ -713,10 +704,8 @@ function CalendarPage() {
                                   onClick={() => handleShowDayActivities(clase)}
                                 >
                                   <div className="truncate">{clase.horaInicio || clase.horaEspecifica || 'Sin hora'} - {clase.nombre}</div>
-                                  {sucName && <div className="truncate text-[9px] opacity-60 mt-0.5">{sucName}</div>}
                                 </div>
-                              );
-                            })}
+                              ))}
                             {classCount > 2 && (
                               <div className="text-xs text-gray-500 pl-1">
                                 +{classCount - 2} más
@@ -746,11 +735,17 @@ function CalendarPage() {
         isOpen={showDayActivitiesPanel}
         onClose={handleCloseDayActivitiesPanel}
         selectedDate={selectedDateForActivities}
-        allClasses={filteredClassesBySucursal}
+        allClasses={classes}
         onView={(clase) => router.push(`/clases/${clase.id}`)}
         onEdit={(clase) => router.push(`/clases/editar/${clase.id}`)}
-        onDelete={(clase) => {
-          if (window.confirm('¿Estás seguro de que quieres eliminar esta clase?')) {
+        onDelete={async (clase) => {
+          const confirmed = await confirmDialog({
+            title: '¿Eliminar clase?',
+            description: '¿Estás seguro de que quieres eliminar esta clase?',
+            confirmText: 'Eliminar',
+            variant: 'destructive',
+          });
+          if (confirmed) {
             handleDeleteClass(clase.id);
           }
         }}

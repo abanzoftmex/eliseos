@@ -122,12 +122,12 @@ export const getUserRole = async (userId) => {
   try {
     const userDoc = await getDoc(doc(db, "users", userId));
     if (userDoc.exists()) {
-      return userDoc.data().role || ROLES.ADMINISTRATIVO; // Por defecto administrativo
+      return userDoc.data().role || null;
     }
-    return ROLES.ADMINISTRATIVO; // Si no existe el documento, es administrativo
+    return null;
   } catch (error) {
     console.error("Error obteniendo rol del usuario:", error);
-    return ROLES.ADMINISTRATIVO; // En caso de error, dar permisos de administrativo
+    return null;
   }
 };
 
@@ -201,27 +201,26 @@ export const canAccessRoute = (userRole, routePath) => {
 
   // Mapeo de rutas a permisos
   const routePermissions = {
-    "/finanzas/dashboard": "canViewDashboard",
-    "/finanzas/transacciones/entradas": "canViewEntradas",
-    "/finanzas/transacciones/salidas": "canViewSalidas",
-    "/finanzas/transacciones/historial": "canViewHistorial",
-    "/finanzas/catalogos/proveedores": "canManageProviders",
-    "/finanzas/catalogos/conceptos": "canManageConcepts",
-    "/finanzas/catalogos/descripciones": "canManageDescriptions",
-    "/finanzas/catalogos/generales": "canManageGenerales",
-    "/finanzas/catalogos/subconceptos": "canManageSubconcepts",
-    "/finanzas/reportes": "canViewReports",
-    "/finanzas/analisis-ia": "canViewAnalisisIA",
-    "/finanzas/configuracion": "canManageSettings",
-    "/finanzas/configuracion/correos-notificacion": "canManageSettings",
-    "/finanzas/integracion/clientes": "canManageSettings",
-    "/finanzas/integracion/sucursales": "canManageSettings",
-    "/finanzas/usuarios": "canManageUsers",
+    "/finanzas/dashboard": "finanzas.dashboard.view",
+    "/finanzas/transacciones/entradas": "finanzas.ingresos.view",
+    "/finanzas/transacciones/salidas": "finanzas.egresos.view",
+    "/finanzas/transacciones/historial": "finanzas.historial.view",
+    "/finanzas/catalogos/proveedores": "finanzas.catalogos.manage",
+    "/finanzas/catalogos/conceptos": "finanzas.catalogos.manage",
+    "/finanzas/catalogos/descripciones": "finanzas.catalogos.manage",
+    "/finanzas/catalogos/generales": "finanzas.catalogos.manage",
+    "/finanzas/catalogos/subconceptos": "finanzas.catalogos.manage",
+    "/finanzas/reportes": "finanzas.reportes.view",
+    "/finanzas/analisis-ia": "finanzas.analisisIA.view",
+    "/finanzas/configuracion": "finanzas.configuracion.manage",
+    "/finanzas/configuracion/correos-notificacion": "finanzas.configuracion.manage",
+    "/finanzas/integracion/clientes": "finanzas.configuracion.manage",
+    "/finanzas/usuarios": "configuracion.users.manage",
   };
 
   const requiredPermission = routePermissions[routePath];
   if (!requiredPermission) {
-    return true; // Si no está mapeada, permitir acceso
+    return false; // Fail-closed para rutas no declaradas
   }
 
   return permissions[requiredPermission] || false;
