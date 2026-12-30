@@ -1,91 +1,97 @@
+import { adminDb } from '../../../../core/firebase/admin.js';
+import { getPortalDashboardData } from '../../../../../lib/portalAuth.js';
+import { requirePermission } from '../../../../../lib/server/requirePermission.js';
 import {
-  collection, getDocs, query, where, orderBy, limit,
-} from 'firebase/firestore';
-import { db } from '../../../../../lib/firebase';
-import { getPortalDashboardData } from '../../../../../lib/portalAuth';
-import { requirePermission } from '../../../../../lib/server/requirePermission';
+  applyNoStoreHeaders,
+  resolveMemberByQrTokenAdmin,
+  serializeFirestoreValue,
+} from '../../../../../lib/server/memberLookupAdmin.js';
 
-async function getRecentAccesos(userId, n = 2) {
+async function getRecentAccesosAdmin(userId, dbSvc, n = 2) {
   try {
-    const snap = await getDocs(
-      query(collection(db, 'accesos'), where('userId', '==', userId), orderBy('timestamp', 'desc'), limit(n))
-    );
-    return snap.docs.map(d => {
-      const data = d.data();
+    const snap = await dbSvc
+      .collection('accesos')
+      .where('userId', '==', userId)
+      .orderBy('timestamp', 'desc')
+      .limit(n)
+      .get();
+    return snap.docs.map((d) => {
+      const data = d.data() || {};
       return {
-        id:               d.id,
-        registradoPor:    data.registradoPor      || 'Administrador',
+        id: d.id,
+        registradoPor: data.registradoPor || 'Administrador',
         registradoPorRole: data.registradoPorRole || null,
-        sucursalNombre:   data.sucursalNombre     || null,
-        timestamp:        data.timestamp?.toDate?.()?.toISOString?.() || null,
+        sucursalNombre: data.sucursalNombre || null,
+        timestamp: serializeFirestoreValue(data.timestamp) || null,
       };
     });
   } catch {
-    // fallback sin índice
     try {
-      const snap = await getDocs(
-        query(collection(db, 'accesos'), where('userId', '==', userId))
-      );
+      const snap = await dbSvc.collection('accesos').where('userId', '==', userId).get();
       return snap.docs
-        .map(d => {
-          const data = d.data();
+        .map((d) => {
+          const data = d.data() || {};
           return {
-            id:               d.id,
-            registradoPor:    data.registradoPor      || 'Administrador',
+            id: d.id,
+            registradoPor: data.registradoPor || 'Administrador',
             registradoPorRole: data.registradoPorRole || null,
-            sucursalNombre:   data.sucursalNombre     || null,
-            timestamp:        data.timestamp?.toDate?.()?.toISOString?.() || null,
+            sucursalNombre: data.sucursalNombre || null,
+            timestamp: serializeFirestoreValue(data.timestamp) || null,
           };
         })
-        .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+        .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
         .slice(0, n);
-    } catch { return []; }
+    } catch {
+      return [];
+    }
   }
 }
 
-// Requiere cookie de sesión admin (igual que todas las rutas /api/admin)
-export default async function handler(req, res) {
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+export function createUsuarioQrLookupHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
+  const getDashboardData = deps.getPortalDashboardData || getPortalDashboardData;
 
-  const actor = await requirePermission(req, res, 'accesos.qr.validate');
-  if (!actor) return;
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  const { token } = req.query;
-  if (!token) return res.status(400).json({ error: 'Token requerido' });
-
-  try {
-    // Buscar en clientes y atletas por qrToken
-    let userId = null;
-    let collectionName = null;
-
-    const [clientesSnap, atletasSnap] = await Promise.all([
-      getDocs(query(collection(db, 'clientes'), where('qrToken', '==', token))),
-      getDocs(query(collection(db, 'atletas'),  where('qrToken', '==', token))),
-    ]);
-
-    if (!clientesSnap.empty) {
-      userId = clientesSnap.docs[0].id;
-      collectionName = 'clientes';
-    } else if (!atletasSnap.empty) {
-      userId = atletasSnap.docs[0].id;
-      collectionName = 'atletas';
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    if (!userId) {
-      return res.status(404).json({ error: 'QR no válido o usuario no encontrado' });
+    const actor = await checkPermission(req, res, 'accesos.qr.validate');
+    if (!actor) return;
+
+    const { token } = req.query || {};
+    if (typeof token !== 'string' || !token.trim() || token.trim().length > 128) {
+      return res.status(400).json({ error: 'Token requerido o inválido' });
     }
 
-    const [data, recentAccesos] = await Promise.all([
-      getPortalDashboardData(userId),
-      getRecentAccesos(userId, 2),
-    ]);
-    if (!data) return res.status(404).json({ error: 'Usuario no encontrado' });
+    try {
+      const member = await resolveMemberByQrTokenAdmin(token.trim(), dbSvc);
+      if (!member) {
+        return res.status(404).json({ error: 'QR no válido o usuario no encontrado' });
+      }
 
-    return res.status(200).json({ ok: true, ...data, collectionName, recentAccesos });
-  } catch (error) {
-    console.error('Error en usuario-qr admin:', error);
-    return res.status(500).json({ error: 'Error interno' });
-  }
+      const [data, recentAccesos] = await Promise.all([
+        getDashboardData(member.userId, dbSvc),
+        getRecentAccesosAdmin(member.userId, dbSvc, 2),
+      ]);
+      if (!data) {
+        return res.status(404).json({ error: 'Usuario no encontrado' });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        ...data,
+        collectionName: member.collectionName,
+        recentAccesos,
+      });
+    } catch (error) {
+      console.error('Error en usuario-qr admin:', error?.message);
+      return res.status(500).json({ error: 'Error interno' });
+    }
+  };
 }
+
+export default createUsuarioQrLookupHandler();

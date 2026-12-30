@@ -116,18 +116,32 @@ export function createCrearPersonalHandler(deps = {}) {
     }
 
     // Validar plantilla y normalizar permisos contra el catálogo del servidor
-    const validTemplateId =
+    const rawTemplateId =
       permissionTemplate && permissionTemplate !== 'personalizado'
         ? getTemplateById(permissionTemplate)?.id || 'personalizado'
         : 'personalizado';
 
     const effectivePermissions = normalizePermissionsInput(permissions);
+    const hasRequestedPermissions = Object.keys(effectivePermissions).length > 0;
+    const hasNonCustomTemplate = rawTemplateId !== 'personalizado';
 
-    // Verificar delegación segura de permisos sensibles
+    // Solo MASTER puede asignar permisos o plantillas de permisos a otros usuarios (SEC-07)
+    if (actor.isMaster !== true && (hasRequestedPermissions || hasNonCustomTemplate)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Solo una cuenta MASTER puede asignar permisos o plantillas de permisos al personal.',
+      });
+    }
+
+    // Verificar delegación segura contra permisos efectivos del actor
     const delegation = validatePermissionDelegation({
       actorIsMaster: actor.isMaster,
+      actorUid: actor.uid,
+      targetUid: null,
+      actorPermissions: actor.permissions,
       previousPermissions: {},
       nextPermissions: effectivePermissions,
+      requireMasterOnly: true,
     });
     if (!delegation.allowed) {
       return res.status(403).json({
@@ -136,18 +150,8 @@ export function createCrearPersonalHandler(deps = {}) {
       });
     }
 
-    // Si otorga permisos individuales y no es MASTER, exigir directorio.managePermissions
-    if (
-      !actor.isMaster &&
-      Object.keys(effectivePermissions).length > 0 &&
-      actor.permissions?.['directorio.managePermissions'] !== true
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: 'No tienes permiso para asignar permisos individuales al personal.',
-        requiredPermission: 'directorio.managePermissions',
-      });
-    }
+    // Evitar escalamiento indirecto vía `rol` legacy si no hay permisos efectivos asignados
+    const validTemplateId = hasRequestedPermissions ? rawTemplateId : 'personalizado';
 
     // Validación de horario laboral habitual (exclusivo para puesto Coach)
     const cleanTipo = String(tipo || 'Staff').trim();
@@ -352,7 +356,9 @@ export function createCrearPersonalHandler(deps = {}) {
         nombre: fullName,
         email: cleanEmail,
         puesto: String(puesto || '').trim(),
-        rol: getTemplateById(validTemplateId)?.legacyRole || 'personal',
+        rol: hasRequestedPermissions
+          ? getTemplateById(validTemplateId)?.legacyRole || 'personal'
+          : 'personal',
         role: legacyRole,
         sistema: 'eliseos_core',
         sistemas: hasFinanzas ? ['eliseos_core', 'eliseos_financiero'] : ['eliseos_core'],

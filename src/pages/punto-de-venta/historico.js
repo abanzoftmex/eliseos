@@ -431,6 +431,12 @@ export default function HistorialVentasPage() {
 }
 
 export async function getServerSideProps(context) {
+    const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+    const auth = await requirePageAuth(context, { permission: 'ventas.history.view' });
+    if (!auth.authorized) {
+        return auth.result;
+    }
+
     return {
         props: {
             requireAuth: true,

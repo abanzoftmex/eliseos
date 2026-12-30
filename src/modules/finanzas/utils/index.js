@@ -52,27 +52,33 @@ export const sleep = (ms) => {
   return new Promise(resolve => setTimeout(resolve, ms));
 };
 
-export const sendEmailWithRateLimit = async (to, subject, html) => {
-  if (sendEmailWithRateLimit.lastSent) {
-    const timeSinceLastSent = Date.now() - sendEmailWithRateLimit.lastSent;
+export const sendFinancialNotification = async (payload) => {
+  if (sendFinancialNotification.lastSent) {
+    const timeSinceLastSent = Date.now() - sendFinancialNotification.lastSent;
     if (timeSinceLastSent < 500) {
       await sleep(500 - timeSinceLastSent);
     }
   }
-  
+
   try {
     const response = await fetch("/api/email/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ to, subject, html }),
+      body: JSON.stringify(payload),
     });
-    
-    sendEmailWithRateLimit.lastSent = Date.now();
-    return response;
+
+    sendFinancialNotification.lastSent = Date.now();
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || data?.success === false) {
+      throw new Error(data?.error || `Error al enviar notificación (HTTP ${response.status})`);
+    }
+
+    return data;
   } catch (error) {
-    sendEmailWithRateLimit.lastSent = Date.now();
+    sendFinancialNotification.lastSent = Date.now();
     throw error;
   }
 };
 
-sendEmailWithRateLimit.lastSent = null;
+sendFinancialNotification.lastSent = null;

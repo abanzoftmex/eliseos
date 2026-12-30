@@ -809,6 +809,12 @@ export default function PuntoDeVentaPage() {
 }
 
 export async function getServerSideProps(context) {
+    const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+    const auth = await requirePageAuth(context, { permission: 'ventas.view' });
+    if (!auth.authorized) {
+        return auth.result;
+    }
+
     return {
         props: {
             requireAuth: true,

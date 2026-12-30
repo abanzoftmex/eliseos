@@ -1,77 +1,34 @@
-import { updateAssignedPackage, getUserType } from '../../../../../../lib/firebase/packagesService';
-import { requirePermission } from '../../../../../../lib/server/requirePermission';
+import { adminDb } from '../../../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../../../lib/server/requirePermission.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../../../lib/server/memberLookupAdmin.js';
+import { updateAssignedPackageAdmin } from '../../../../../../lib/server/packagesAdminService.js';
 
-export default async function handler(req, res) {
-  const { id: userId, packageId } = req.query;
+export function createClientePaqueteUpdateHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
 
-  if (!userId || !packageId) {
-    return res.status(400).json({ 
-      success: false, 
-      error: 'ID de usuario y paquete son requeridos' 
-    });
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  // Solo permitir PUT para actualizar
-  if (req.method !== 'PUT') {
-    return res.status(405).json({ 
-      success: false, 
-      error: 'Método no permitido' 
-    });
-  }
-
-  const actor = await requirePermission(req, res, 'paquetes.assign');
-  if (!actor) return;
-
-  try {
-    const { fechaAsignacion, descuento } = req.body;
-
-    // Validar que al menos hay un campo para actualizar
-    if (!fechaAsignacion && descuento === undefined) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'No hay datos para actualizar' 
+    if (req.method !== 'PUT') {
+      return res.status(405).json({
+        success: false,
+        error: 'Método no permitido',
       });
     }
 
-    // Verificar que el usuario existe
-    const userType = await getUserType(userId);
-    if (!userType) {
-      return res.status(404).json({ 
-        success: false, 
-        error: 'Usuario no encontrado' 
-      });
-    }
+    const actor = await checkPermission(req, res, 'paquetes.assign');
+    if (!actor) return;
 
-    // Preparar datos de actualización
-    const updateData = {};
-    if (fechaAsignacion) {
-      updateData.fechaAsignacion = fechaAsignacion;
-    }
-    if (descuento !== undefined) {
-      updateData.descuento = descuento;
-    }
+    const { id: userId, packageId } = req.query || {};
 
-    // Actualizar el paquete asignado
-    const result = await updateAssignedPackage(userId, packageId, updateData);
-
-    if (result.success) {
-      return res.status(200).json({ 
-        success: true, 
-        message: 'Paquete actualizado correctamente' 
-      });
-    } else {
-      return res.status(400).json({ 
-        success: false, 
-        error: result.error || 'Error al actualizar el paquete' 
-      });
+    try {
+      const result = await updateAssignedPackageAdmin(userId, packageId, req.body, actor, dbSvc);
+      return res.status(200).json(result);
+    } catch (error) {
+      return handleApiError(res, error, 'Error in PUT /api/clientes/[id]/paquetes/[packageId]');
     }
-
-  } catch (error) {
-    console.error('Error in PUT /api/clientes/[id]/paquetes/[packageId]:', error);
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Error interno del servidor',
-      details: error.message 
-    });
-  }
+  };
 }
+
+export default createClientePaqueteUpdateHandler();

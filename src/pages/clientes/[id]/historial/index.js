@@ -108,11 +108,16 @@ function HistorialConsultasPage() {
           const linksQuery = query(shortUrlsRef, where('consultaId', 'in', chunk));
           const linksSnapshot = await getDocs(linksQuery);
           linksSnapshot.docs.forEach(doc => {
-            const data = doc.data();
+            const data = doc.data() || {};
+            if (data.revoked === true) return;
+            if (data.expiresAt && new Date(data.expiresAt) <= new Date()) return;
             const rutaTipo = data.type === 'atleta' ? 'citas-deportivas' : 'citas';
+            const isV2 = data.tokenVersion === 2;
             existingLinks[data.consultaId] = {
-              code: doc.id,
-              url: `${window.location.origin}/f/${rutaTipo}/${doc.id}`,
+              code: isV2 ? null : doc.id,
+              url: isV2 ? null : `${window.location.origin}/f/${rutaTipo}/${doc.id}`,
+              hasActiveLink: true,
+              expiresAt: data.expiresAt || null,
               views: data.views || 0
             };
           });

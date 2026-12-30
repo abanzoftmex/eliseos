@@ -8,6 +8,7 @@ import {
   isValidEvidenceUrl,
   roundMoney,
 } from '../../../../lib/finance/cargoPaymentUtils';
+import { isSafeDocId } from '../../../../lib/server/inputValidation';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -23,8 +24,8 @@ export default async function handler(req, res) {
 
     const { cargoId, monto, evidenciaUrl, notas, idempotencyKey: bodyIdempKey } = req.body || {};
 
-    if (typeof cargoId !== 'string' || !cargoId.trim()) {
-      return res.status(400).json({ error: 'El identificador del cargo es obligatorio.' });
+    if (!isSafeDocId(cargoId)) {
+      return res.status(400).json({ error: 'El identificador del cargo es obligatorio y debe ser válido.' });
     }
 
     if (!isValidEvidenceUrl(evidenciaUrl)) {

@@ -615,14 +615,22 @@ function ClassDetailPage({ classData, initialUsers, initialPagination, initialFi
 
 // Server-Side Rendering
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'clases.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
   const { page = 1, search = '', sortBy = 'name', sortOrder = 'asc' } = context.query;
 
   try {
-    // Construir URL completa para la API
-    const protocol = context.req.headers['x-forwarded-proto'] || 'http';
-    const host = context.req.headers.host;
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
 
     const queryParams = new URLSearchParams({
       page: page.toString(),
@@ -632,7 +640,9 @@ export async function getServerSideProps(context) {
       sortOrder: sortOrder.toString()
     });
 
-    const response = await fetch(`${baseUrl}/api/clases/${id}/usuarios?${queryParams}`);
+    const response = await fetch(`${baseUrl}/api/clases/${encodeURIComponent(id)}/usuarios?${queryParams}`, {
+      headers: { cookie: auth.cookieHeader },
+    });
 
     if (!response.ok) {
       if (response.status === 404) {

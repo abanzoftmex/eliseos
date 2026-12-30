@@ -685,16 +685,27 @@ function UserPackagesPage({ initialUser, initialUserType, initialUserPackages, i
 export default UserPackagesPage;
 
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    anyPermissions: ['clientes.view', 'paquetes.assign'],
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {
-    // Obtener el host del request
-    const host = context.req.headers.host;
-    const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
+    const fetchHeaders = { cookie: auth.cookieHeader };
 
-    // Llamar a la API para obtener datos del usuario y sus paquetes
-    const userResponse = await fetch(`${baseUrl}/api/clientes/${id}/paquetes`);
+    // Llamar a la API para obtener datos del usuario y sus paquetes reenviando cookie de sesión
+    const userResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}/paquetes`, {
+      headers: fetchHeaders,
+    });
     
     if (!userResponse.ok) {
       return {
@@ -711,7 +722,9 @@ export async function getServerSideProps(context) {
     }
 
     // Obtener todos los paquetes disponibles
-    const packagesResponse = await fetch(`${baseUrl}/api/paquetes`);
+    const packagesResponse = await fetch(`${baseUrl}/api/paquetes`, {
+      headers: fetchHeaders,
+    });
     let availablePackages = [];
 
     if (packagesResponse.ok) {
@@ -721,6 +734,8 @@ export async function getServerSideProps(context) {
 
     return {
       props: {
+        requireAuth: true,
+        requiredPermission: 'paquetes.assign',
         initialUser: userData.user,
         initialUserType: userData.userType,
         initialUserPackages: userData.packages || [],

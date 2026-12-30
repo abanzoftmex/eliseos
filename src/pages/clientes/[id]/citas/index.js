@@ -712,16 +712,7 @@ const HistoriaClinicaCompletaPage = () => {
       setTimeout(() => setShowSuccess(false), 3000);
     } catch (error) {
       console.error('Error compartiendo:', error);
-      // Fallback: URL larga
-      const shareUrl = `${window.location.origin}/compartir/consulta/${shareableId}`;
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setSuccessMessage('Link copiado al portapapeles ✅');
-        setShowSuccess(true);
-        setTimeout(() => setShowSuccess(false), 3000);
-      } catch (clipError) {
-        showInfoToast(`Link de compartir:\n${shareUrl}`, { duration: 12000 });
-      }
+      showWarningToast('No se pudo generar el enlace compartido seguro. Intenta nuevamente.');
     }
   };
 

@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import useAuthStore from '../store/authStore';
+import { getDashboardQueryGuards } from '../../lib/permissions/uiGuards';
 import { db } from '../../lib/firebase';
 import { collection, getDocs, query, where, addDoc, serverTimestamp, updateDoc, doc, deleteDoc } from 'firebase/firestore';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -37,6 +39,11 @@ import { showWarningToast, showErrorToast } from '../utils/toast';
 
 const Dashboard = () => {
   const router = useRouter();
+  const { isAuthenticated, isMaster, permissions, hasHydrated } = useAuthStore();
+  const guards = useMemo(
+    () => getDashboardQueryGuards({ isAuthenticated, isMaster, permissions }),
+    [isAuthenticated, isMaster, permissions]
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [totalPatients, setTotalPatients] = useState(0);
   const [athletePatients, setAthletePatients] = useState(0);
@@ -68,51 +75,74 @@ const Dashboard = () => {
     }
   }, [router.query.section]);
 
-  // Fetch patient data from Firestore
+  // Fetch patient data from Firestore (permission-gated)
   useEffect(() => {
+    if (!hasHydrated) return;
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
     const fetchPatientData = async () => {
       try {
         setLoading(true);
         
-        // Get total patients count
-        const clientesRef = collection(db, 'clientes');
-        const allPatientsSnapshot = await getDocs(clientesRef);
-        setTotalPatients(allPatientsSnapshot.size);
+        if (guards.canReadClientes) {
+          try {
+            const clientesRef = collection(db, 'clientes');
+            const allPatientsSnapshot = await getDocs(clientesRef);
+            setTotalPatients(allPatientsSnapshot.size);
 
-        // Get athlete patients count
-        const athleteQuery = query(clientesRef, where('ocupacion', '==', 'Atleta'));
-        const athletePatientsSnapshot = await getDocs(athleteQuery);
-        setAthletePatients(athletePatientsSnapshot.size);
+            const athleteQuery = query(clientesRef, where('ocupacion', '==', 'Atleta'));
+            const athletePatientsSnapshot = await getDocs(athleteQuery);
+            setAthletePatients(athletePatientsSnapshot.size);
+          } catch (error) {
+            console.error('Error fetching patient counts:', error);
+            setTotalPatients(0);
+            setAthletePatients(0);
+          }
+        } else {
+          setTotalPatients(0);
+          setAthletePatients(0);
+        }
 
-        // Get total professionals count
-        const directorioRef = collection(db, 'directorio');
-        const allProfessionalsSnapshot = await getDocs(directorioRef);
-        setTotalProfessionals(allProfessionalsSnapshot.size);
-        
-      } catch (error) {
-        console.error('Error fetching patient data:', error);
-        // Set default values on error
-        setTotalPatients(0);
-        setAthletePatients(0);
-        setTotalProfessionals(0);
+        if (guards.canReadDirectorio) {
+          try {
+            const directorioRef = collection(db, 'directorio');
+            const allProfessionalsSnapshot = await getDocs(directorioRef);
+            setTotalProfessionals(allProfessionalsSnapshot.size);
+          } catch (error) {
+            console.error('Error fetching professionals count:', error);
+            setTotalProfessionals(0);
+          }
+        } else {
+          setTotalProfessionals(0);
+        }
       } finally {
         setLoading(false);
       }
     };
 
     fetchPatientData();
-  }, []);
+  }, [hasHydrated, isAuthenticated, guards.canReadClientes, guards.canReadDirectorio]);
 
   // Obtener lista de clientes cuando se activa la sección registro
   useEffect(() => {
+    if (!hasHydrated || !isAuthenticated) return;
     if (activeSection === 'registro') {
       fetchClientes();
     } else if (activeSection === 'directorio') {
       fetchProfesionales();
     }
-  }, [activeSection]);
+  }, [activeSection, hasHydrated, isAuthenticated, guards.canReadClientes, guards.canReadClinical, guards.canReadDirectorio]);
 
   const fetchClientes = async () => {
+    if (!guards.canReadClientes) {
+      setClientes([]);
+      setClienteDrafts({});
+      setAtletaDrafts({});
+      return;
+    }
     try {
       console.log('🔄 Iniciando fetchClientes...');
       setClientesLoading(true);
@@ -125,9 +155,14 @@ const Dashboard = () => {
       setClientes(clientesData);
       console.log('👥 Clientes cargados:', clientesData.length);
       
-      // Cargar drafts para cada cliente
-      console.log('🔍 Cargando drafts de clientes...');
-      await loadClienteDrafts(clientesData);
+      // Cargar drafts solo si cuenta con permiso clínico
+      if (guards.canReadClinical) {
+        console.log('🔍 Cargando drafts de clientes...');
+        await loadClienteDrafts(clientesData);
+      } else {
+        setClienteDrafts({});
+        setAtletaDrafts({});
+      }
     } catch (error) {
       console.error('Error fetching clientes:', error);
       setClientes([]);
@@ -141,6 +176,10 @@ const Dashboard = () => {
 
   // Función para cargar profesionales del directorio
   const fetchProfesionales = async () => {
+    if (!guards.canReadDirectorio) {
+      setProfesionales([]);
+      return;
+    }
     try {
       setProfesionalesLoading(true);
       const directorioRef = collection(db, 'directorio');
@@ -160,6 +199,11 @@ const Dashboard = () => {
 
   // Función para cargar drafts de consultas incompletas (normales y atletas)
   const loadClienteDrafts = async (clientesData) => {
+    if (!guards.canReadClinical) {
+      setClienteDrafts({});
+      setAtletaDrafts({});
+      return;
+    }
     try {
       const consultasRef = collection(db, 'consultas');
       const draftsQuery = query(consultasRef, where('status', '==', 'draft'));
@@ -217,9 +261,9 @@ const Dashboard = () => {
     }
   };
 
-  // Handle modal events
+  // Handle modal events: el alta de personal siempre requiere /directorio/nuevo
   const handleOpenModal = () => {
-    setIsModalOpen(true);
+    router.push('/directorio/nuevo');
   };
 
   const handleCloseModal = () => {
@@ -287,6 +331,7 @@ const Dashboard = () => {
 
   // Función específica para buscar consulta incompleta de un cliente
   const findIncompleteConsulta = async (clienteId) => {
+    if (!guards.canReadClinical) return null;
     try {
       const consultasRef = collection(db, 'consultas');
       const incompleteQuery = query(
@@ -314,6 +359,7 @@ const Dashboard = () => {
 
   // Función para eliminar drafts anteriores
   const deleteIncompleteDrafts = async (clienteId) => {
+    if (!guards.canEditClinical) return;
     try {
       const consultasRef = collection(db, 'consultas');
       const incompleteQuery = query(
@@ -345,6 +391,10 @@ const Dashboard = () => {
 
   // Funciones para wizard de historia clínica - navegar a página
   const handleOpenConsultaModal = async (cliente, continueDraft = false) => {
+    if (!guards.canReadClinical) {
+      showWarningToast('No tienes permiso para acceder a fichas clínicas.');
+      return;
+    }
     console.log('🔍 Dashboard handleOpenConsultaModal called', { clienteId: cliente.id, continueDraft });
     console.log('🔍 Dashboard drafts state:', { 
       normalDraft: clienteDrafts[cliente.id], 
@@ -410,6 +460,10 @@ const Dashboard = () => {
   };
 
   const saveConsulta = async (status) => {
+    if (!guards.canEditClinical) {
+      showErrorToast('No tienes permiso para guardar consultas clínicas.');
+      return;
+    }
     // Validación básica
     if (!historiaClinica.motivoConsulta.trim() && status === 'finalizado') {
       showWarningToast('Por favor completa el motivo de consulta antes de finalizar');
@@ -488,6 +542,10 @@ const Dashboard = () => {
 
   // Funciones para manejar consultas de atleta - navegar a página
   const handleOpenAtletaModal = async (cliente, continueDraft = false) => {
+    if (!guards.canReadClinical) {
+      showWarningToast('No tienes permiso para acceder a fichas deportivas.');
+      return;
+    }
     if (continueDraft && atletaDrafts[cliente.id]) {
       // Navegar con el draftId existente
       window.location.href = `/clientes/${cliente.id}/citas-deportivas?draftId=${atletaDrafts[cliente.id].id}`;
@@ -501,6 +559,7 @@ const Dashboard = () => {
 
   // Función para buscar consulta incompleta de atleta
   const findIncompleteAtletaConsulta = async (clienteId) => {
+    if (!guards.canReadClinical) return null;
     try {
       const consultasRef = collection(db, 'consultasAtleta');
       const incompleteQuery = query(
@@ -528,6 +587,7 @@ const Dashboard = () => {
 
   // Función para eliminar drafts anteriores de atletas
   const deleteIncompleteAtletaDrafts = async (clienteId) => {
+    if (!guards.canEditClinical) return;
     try {
       const consultasRef = collection(db, 'consultasAtleta');
       const incompleteQuery = query(

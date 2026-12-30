@@ -1422,16 +1422,7 @@ const ConsultaAtletaCompletaPage = () => {
       }
     } catch (error) {
       console.error('Error compartiendo:', error);
-      // Fallback a URL larga
-      const shareUrl = `${window.location.origin}/compartir/consulta/${shareableId}`;
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        setSuccessMessage('Link copiado al portapapeles ✅');
-        setShowSuccess(true);
-        setTimeout(() => setShowSuccess(false), 3000);
-      } catch (err) {
-        showInfoToast(`Link de compartir:\n${shareUrl}`, { duration: 12000 });
-      }
+      showWarningToast('No se pudo generar el enlace compartido seguro. Intenta nuevamente.');
     } finally {
       setIsSharing(false);
     }

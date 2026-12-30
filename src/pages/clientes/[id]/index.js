@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/router";
+import useAuthStore from "../../../store/authStore";
+import { getClienteDetailGuards } from "../../../../lib/permissions/uiGuards";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faUser,
@@ -47,6 +49,11 @@ import {
 function UserProfilePage() {
   const router = useRouter();
   const { id } = router.query;
+  const { isAuthenticated, isMaster, permissions, hasHydrated } = useAuthStore();
+  const guards = useMemo(
+    () => getClienteDetailGuards({ isAuthenticated, isMaster, permissions }),
+    [isAuthenticated, isMaster, permissions]
+  );
   const [isNotasPanelOpen, setIsNotasPanelOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -125,6 +132,10 @@ function UserProfilePage() {
   }, [id]);
 
   const loadUserPackages = useCallback(async () => {
+    if (!guards.canViewPackages) {
+      setUserPackages([]);
+      return;
+    }
     try {
       const result = await getUserPackages(id);
       if (result.success && Array.isArray(result.packages)) {
@@ -136,9 +147,13 @@ function UserProfilePage() {
       console.error("Error loading user packages:", error);
       setUserPackages([]);
     }
-  }, [id]);
+  }, [id, guards.canViewPackages]);
 
   const loadUpcomingAppointments = useCallback(async () => {
+    if (!guards.canViewClinical) {
+      setUpcomingAppointments([]);
+      return;
+    }
     try {
       let appointments = [];
 
@@ -223,9 +238,13 @@ function UserProfilePage() {
       console.error("Error loading appointments:", error);
       setUpcomingAppointments([]);
     }
-  }, [id]);
+  }, [id, guards.canViewClinical]);
 
   const loadUserActivities = useCallback(async () => {
+    if (!guards.canViewActivities) {
+      setUserActivities([]);
+      return;
+    }
     try {
       if (!userType) return;
 
@@ -280,9 +299,13 @@ function UserProfilePage() {
       console.error("Error loading user activities:", error);
       setUserActivities([]);
     }
-  }, [id, userType]);
+  }, [id, userType, guards.canViewActivities]);
 
   const loadRecentAccesos = useCallback(async () => {
+    if (!guards.canViewAccesos) {
+      setRecentAccesos([]);
+      return;
+    }
     try {
       const accesosRef = collection(db, "accesos");
       let snap;
@@ -308,9 +331,13 @@ function UserProfilePage() {
     } catch {
       setRecentAccesos([]);
     }
-  }, [id]);
+  }, [id, guards.canViewAccesos]);
 
   const loadConsultasRapidas = useCallback(async () => {
+    if (!guards.canViewClinical) {
+      setConsultasRapidas([]);
+      return;
+    }
     try {
       const response = await fetch(`/api/clientes/${id}/consulta-rapida`);
       const result = await response.json();
@@ -325,10 +352,14 @@ function UserProfilePage() {
       console.error("Error loading consultas rápidas:", error);
       setConsultasRapidas([]);
     }
-  }, [id]);
+  }, [id, guards.canViewClinical]);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || !hasHydrated) return;
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
 
     const loadAllData = async () => {
       setLoading(true);
@@ -345,6 +376,8 @@ function UserProfilePage() {
     loadAllData();
   }, [
     id,
+    hasHydrated,
+    isAuthenticated,
     loadUserData,
     loadUserPackages,
     loadUpcomingAppointments,
@@ -354,10 +387,10 @@ function UserProfilePage() {
 
   // Cargar actividades cuando userType esté disponible
   useEffect(() => {
-    if (userType && id) {
+    if (userType && id && hasHydrated && isAuthenticated) {
       loadUserActivities();
     }
-  }, [userType, id, loadUserActivities]);
+  }, [userType, id, hasHydrated, isAuthenticated, loadUserActivities]);
 
   const formatDate = (timestamp) => {
     if (!timestamp || !timestamp.toDate) return "Fecha no disponible";
@@ -459,50 +492,58 @@ function UserProfilePage() {
       label: "Notas",
       action: "notas",
       accent: "amber",
+      visible: guards.canViewNotes,
     },
     {
       icon: faCalendar,
       label: "Agendar",
       href: `/clientes/${id}/clases/agendar`,
       accent: "cyan",
+      visible: guards.canManageEnrollments,
     },
     {
       icon: faCalendarCheck,
       label: "Actividades",
       href: `/clientes/${id}/historial-actividades`,
       accent: "emerald",
+      visible: guards.canViewActivities,
     },
     {
       icon: faFileText,
       label: "Notas Clínicas",
       href: `/clientes/${id}/notas-clinicas`,
       accent: "teal",
+      visible: guards.canViewClinical,
     },
     {
       icon: faBox,
       label: "Paquetes",
       href: `/clientes/${id}/paquetes`,
       accent: "violet",
+      visible: guards.canViewPackages,
     },
     {
       icon: faAward,
       label: "Pasaporte",
       href: `/clientes/${id}/pasaporte`,
       accent: "amber",
+      visible: guards.canManagePassport,
     },
     {
       icon: faEdit,
       label: "Editar",
       href: `/clientes/${id}/editar`,
       accent: "blue",
+      visible: guards.canEditClient,
     },
     {
       icon: faTrashAlt,
       label: "Borrar",
       action: "borrar",
       accent: "red",
+      visible: guards.canDeleteClient,
     },
-  ];
+  ].filter((action) => action.visible);
 
   const accentMap = {
     cyan: "bg-cyan-50 text-cyan-600",
@@ -593,12 +634,14 @@ function UserProfilePage() {
                 </div>
               </div>
 
-              <button
-                onClick={() => router.push(`/clientes/${id}/editar`)}
-                className="px-4 py-2 text-sm bg-white/10 hover:bg-white/20 text-white rounded-lg font-medium transition-all border border-white/10 hover:border-white/25 backdrop-blur-sm self-start md:self-center"
-              >
-                Editar Perfil
-              </button>
+              {guards.canEditClient && (
+                <button
+                  onClick={() => router.push(`/clientes/${id}/editar`)}
+                  className="px-4 py-2 text-sm bg-white/10 hover:bg-white/20 text-white rounded-lg font-medium transition-all border border-white/10 hover:border-white/25 backdrop-blur-sm self-start md:self-center"
+                >
+                  Editar Perfil
+                </button>
+              )}
             </div>
           </div>
 
@@ -655,6 +698,7 @@ function UserProfilePage() {
         {/* ── DATA GRID ── */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Paquetes / Planes */}
+          {guards.canViewPackages && (
           <div className="bg-white rounded-xl border border-gray-100 overflow-hidden flex flex-col group/card hover:border-gray-200 transition-colors">
             <div className="px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -719,8 +763,10 @@ function UserProfilePage() {
               </button>
             )}
           </div>
+          )}
 
           {/* Evaluaciones */}
+          {guards.canViewClinical && (
           <div className="bg-white rounded-xl border border-gray-100 overflow-hidden flex flex-col group/card hover:border-gray-200 transition-colors">
             <div className="px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -818,8 +864,10 @@ function UserProfilePage() {
               </button>
             )}
           </div>
+          )}
 
           {/* Actividades */}
+          {guards.canViewActivities && (
           <div className="bg-white rounded-xl border border-gray-100 overflow-hidden flex flex-col group/card hover:border-gray-200 transition-colors">
             <div className="px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -833,12 +881,14 @@ function UserProfilePage() {
                   Actividades
                 </h2>
               </div>
-              <button
-                onClick={() => router.push(`/clientes/${id}/clases/agendar`)}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-50 rounded-lg transition-colors"
-              >
-                <FontAwesomeIcon icon={faPlus} className="w-3 h-3" /> Agendar
-              </button>
+              {guards.canManageEnrollments && (
+                <button
+                  onClick={() => router.push(`/clientes/${id}/clases/agendar`)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-cyan-600 hover:bg-cyan-50 rounded-lg transition-colors"
+                >
+                  <FontAwesomeIcon icon={faPlus} className="w-3 h-3" /> Agendar
+                </button>
+              )}
             </div>
             <div className="px-4 pb-3 flex-1">
               {userActivities.length === 0 ? (
@@ -913,8 +963,10 @@ function UserProfilePage() {
               </button>
             )}
           </div>
+          )}
 
           {/* Accesos */}
+          {guards.canViewAccesos && (
           <div className="bg-white rounded-xl border border-gray-100 overflow-hidden flex flex-col group/card hover:border-gray-200 transition-colors">
             <div className="px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1011,9 +1063,11 @@ function UserProfilePage() {
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* ── CONSULTAS RAPIDAS ── */}
+        {guards.canViewClinical && (
         <div className="bg-white rounded-xl border border-gray-100 overflow-hidden hover:border-gray-200 transition-colors">
           <div className="px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1027,13 +1081,15 @@ function UserProfilePage() {
                 Consultas Rápidas
               </h2>
             </div>
-            <button
-              onClick={() => router.push(`/clientes/${id}/consulta-rapida`)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-600 hover:bg-teal-50 rounded-lg transition-colors"
-            >
-              <FontAwesomeIcon icon={faPlus} className="w-3 h-3" /> Nueva
-              consulta
-            </button>
+            {guards.canEditClinical && (
+              <button
+                onClick={() => router.push(`/clientes/${id}/consulta-rapida`)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-600 hover:bg-teal-50 rounded-lg transition-colors"
+              >
+                <FontAwesomeIcon icon={faPlus} className="w-3 h-3" /> Nueva
+                consulta
+              </button>
+            )}
           </div>
 
           <div className="px-4 pb-3">
@@ -1048,12 +1104,14 @@ function UserProfilePage() {
                 <p className="text-xs text-gray-400">
                   No hay consultas rápidas
                 </p>
-                <button
-                  onClick={() => router.push(`/clientes/${id}/consulta-rapida`)}
-                  className="mt-3 text-xs font-medium text-teal-600 hover:text-teal-700"
-                >
-                  Crear primera consulta →
-                </button>
+                {guards.canEditClinical && (
+                  <button
+                    onClick={() => router.push(`/clientes/${id}/consulta-rapida`)}
+                    className="mt-3 text-xs font-medium text-teal-600 hover:text-teal-700"
+                  >
+                    Crear primera consulta →
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -1096,6 +1154,7 @@ function UserProfilePage() {
                         />
                       </div>
                     </button>
+                    {guards.canEditClinical && (
                     <button
                       onClick={async (e) => {
                         e.stopPropagation();
@@ -1134,6 +1193,7 @@ function UserProfilePage() {
                     >
                       <FontAwesomeIcon icon={faTrash} className="w-3 h-3" />
                     </button>
+                    )}
                   </div>
                 ))}
                 {consultasRapidas.length > 5 && (
@@ -1145,6 +1205,7 @@ function UserProfilePage() {
             )}
           </div>
         </div>
+        )}
       </div>
 
       <NotasSidePanel

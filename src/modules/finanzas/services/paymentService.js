@@ -18,12 +18,8 @@ import {
   deleteObject,
 } from "firebase/storage";
 import { db, storage } from "../firebase/firebaseConfig";
-import { sendEmailWithRateLimit } from "../utils";
+import { sendFinancialNotification } from "../utils";
 import { transactionService } from "./transactionService";
-import { settingsService } from "./settingsService";
-import { conceptService } from "./conceptService";
-import { providerService } from "./providerService";
-import { createEmailTemplate, createAdminPaymentNotificationContent } from "../emailTemplates";
 
 const COLLECTION_NAME = "payments";
 const STORAGE_PATH = "payment-attachments";
@@ -55,101 +51,15 @@ export const paymentService = {
       // Update transaction payment status
       await this.updateTransactionPaymentStatus(paymentData.transactionId);
 
-      // Send email notification to admin about new payment
+      // Send email notification to admin about new payment via server-side template
       try {
-        // Get transaction details
-        const transaction = await transactionService.getById(paymentData.transactionId);
-        const { adminEmails } = await settingsService.getEmails();
-        const recipients = Array.isArray(adminEmails) ? adminEmails : [];
-        
-        if (recipients.length > 0) {
-          // Get concept and provider information if available
-          let conceptName = "N/A";
-          let providerName = "N/A";
-          let providerInfo = "";
-          
-          if (transaction) {
-            // Get concept name if available
-            if (transaction.conceptId) {
-              try {
-                const concept = await conceptService.getById(transaction.conceptId);
-                if (concept) conceptName = concept.name;
-              } catch (err) {
-                console.error("Error getting concept:", err);
-              }
-            }
-            
-            // Get provider name if available
-            if (transaction.providerId) {
-              try {
-                const provider = await providerService.getById(transaction.providerId);
-                if (provider) {
-                  providerName = provider.name;
-                  
-                  // Add provider bank account info if available
-                  if (provider.bankAccounts && provider.bankAccounts.length > 0) {
-                    const primaryAccount = provider.bankAccounts[0];
-                    providerInfo = `
-                    <li>
-                      <strong>Cuenta bancaria del proveedor:</strong>
-                      <ul>
-                        <li>Banco: ${primaryAccount.bank || 'N/A'}</li>
-                        <li>Cuenta: ${primaryAccount.accountNumber || 'N/A'}</li>
-                        <li>CLABE: ${primaryAccount.clabe || 'N/A'}</li>
-                      </ul>
-                    </li>`;
-                  }
-                }
-              } catch (err) {
-                console.error("Error getting provider:", err);
-              }
-            }
-          }
-          
-          // Calculate remaining balance using the total paid amount
-          const totalAmount = transaction ? transaction.amount : 0;
-          const paymentSummary = await this.getPaymentSummary(paymentData.transactionId);
-          const totalPaid = paymentSummary.totalPaid; // This includes all payments including current one
-          const remainingBalance = paymentSummary.balance; // This is already calculated in getPaymentSummary
-          
-          const subject = `Se ha registrado un pago de $${paymentData.amount.toFixed(2)} - ${conceptName}`;
-          
-          // Crear el contenido del correo usando el template
-          const notesHtml = paymentData.notes ? `<p><strong>Notas:</strong> ${paymentData.notes}</p>` : '';
-          const detailUrl = `${process.env.NEXT_PUBLIC_BASE_URL || 'https://santiago-fc.vercel.app'}/admin/transacciones/detalle/${paymentData.transactionId}`;
-          
-          // Formatear los detalles del proveedor
-          const providerDetails = `
-            <li><strong>Proveedor:</strong> ${providerName}</li>
-            ${providerInfo}
-          `;
-          
-          const emailContent = createAdminPaymentNotificationContent({
-            amount: paymentData.amount.toFixed(2),
-            date: new Date(paymentData.date).toLocaleDateString("es-MX"),
-            conceptName,
-            providerDetails,
-            totalAmount: totalAmount.toFixed(2),
-            totalPaid: totalPaid.toFixed(2),
-            remainingBalance: remainingBalance.toFixed(2),
-            txId: paymentData.transactionId,
-            notesHtml,
-            detailUrl
-          });
-          
-          // Aplicar el template completo
-          const html = createEmailTemplate({
-            title: 'Nuevo Pago Registrado',
-            content: emailContent
-          });
-          for (const to of recipients) {
-            try {
-              await sendEmailWithRateLimit(to, subject, html);
-            } catch (e) {
-              console.error('Error sending to recipient', to, e);
-            }
-          }
-        }
+        await sendFinancialNotification({
+          template: "admin_payment_notice",
+          transactionId: paymentData.transactionId,
+          paymentId: docRef.id,
+          deliveryMode: "auto",
+          idempotencyKey: `admin_payment_notice:${paymentData.transactionId}:${docRef.id}`,
+        });
       } catch (err) {
         console.error("Error sending admin payment notification:", err);
       }

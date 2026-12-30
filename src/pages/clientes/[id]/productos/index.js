@@ -464,6 +464,14 @@ function UserProductosPage({ initialUser, initialUserType, initialUserProductos,
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'productos.assign',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {

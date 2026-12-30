@@ -22,9 +22,17 @@ function getFirebaseAdmin() {
         `[Firebase Admin Emulator Guard] Bloqueado: en modo emulador FIREBASE_PROJECT_ID debe iniciar con "demo-" y nunca ser "${PRODUCTION_PROJECT_ID}".`
       );
     }
-    if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
       throw new Error(
-        '[Firebase Admin Emulator Guard] Bloqueado: FIRESTORE_EMULATOR_HOST es obligatorio en modo emulador.'
+        '[Firebase Admin Emulator Guard] Bloqueado: GOOGLE_APPLICATION_CREDENTIALS no puede estar definida en modo emulador.'
+      );
+    }
+    if (
+      !process.env.FIRESTORE_EMULATOR_HOST ||
+      !/^((127\.0\.0\.1)|(localhost)):\d{2,5}$/i.test(process.env.FIRESTORE_EMULATOR_HOST.trim())
+    ) {
+      throw new Error(
+        '[Firebase Admin Emulator Guard] Bloqueado: FIRESTORE_EMULATOR_HOST debe apuntar a 127.0.0.1 o localhost.'
       );
     }
     return admin.initializeApp({ projectId: emulatorProjectId });

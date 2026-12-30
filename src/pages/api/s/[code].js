@@ -1,49 +1,50 @@
-import { db } from '../../../../lib/firebase';
-import { doc, getDoc, updateDoc, increment } from 'firebase/firestore';
+import { adminDb } from '../../../core/firebase/admin.js';
+import {
+  applyShareSecurityHeaders,
+  extractClientIp,
+  resolveClinicalShareLink,
+} from '../../../../lib/server/clinicalShareLinks.js';
 
 /**
- * API para resolver URLs cortas
+ * API para resolver enlaces clínicos compartidos de forma mediada por servidor (Admin SDK).
  * GET /api/s/[code]
- * Returns: { consultaId: string, type: string } o redirige a la página de la ficha
+ * - Valida token hash (v2) o transición controlada (v1), expiración, revocación y recurso asociado.
+ * - Protege contra enumeración mediante rate-limit por IP y respuestas 404 uniformes.
+ * - Devuelve payload clínico sanitizado sin PII de contacto ni IDs internos.
  */
+export function createShortUrlResolveHandler(deps = {}) {
+  const getAdminDb = () => deps.adminDb || adminDb;
 
-export default async function handler(req, res) {
-  // Solo permitir GET
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+  return async function handler(req, res) {
+    applyShareSecurityHeaders(res);
 
-  try {
-    const { code } = req.query;
-
-    if (!code) {
-      return res.status(400).json({ error: 'Se requiere código' });
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    // Buscar en Firebase
-    const shortUrlDoc = await getDoc(doc(db, 'shortUrls', code));
-
-    if (!shortUrlDoc.exists()) {
-      return res.status(404).json({ error: 'URL no encontrada' });
+    const dbSvc = getAdminDb();
+    if (!dbSvc) {
+      return res.status(500).json({ error: 'Servicio de base de datos no disponible.' });
     }
 
-    const data = shortUrlDoc.data();
+    try {
+      const { code } = req.query || {};
+      const clientIp = extractClientIp(req);
+      const result = await resolveClinicalShareLink(
+        { code, clientIp, now: deps.now ? deps.now() : new Date() },
+        dbSvc
+      );
 
-    // Incrementar contador de vistas
-    await updateDoc(doc(db, 'shortUrls', code), {
-      views: increment(1)
-    });
+      if (result.status === 429 && result.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      }
 
-    // Devolver los datos para que el cliente pueda redirigir
-    return res.status(200).json({
-      consultaId: data.consultaId,
-      type: data.type || 'normal',
-      createdAt: data.createdAt,
-      views: (data.views || 0) + 1
-    });
-
-  } catch (error) {
-    console.error('Error resolviendo URL corta:', error);
-    return res.status(500).json({ error: 'Error interno del servidor' });
-  }
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Error resolviendo enlace clínico:', error?.message);
+      return res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  };
 }
+
+export default createShortUrlResolveHandler();

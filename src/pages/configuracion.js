@@ -627,6 +627,12 @@ function Configuracion() {
 
 // Implementar SSR para configuración de usuarios
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'configuracion.view' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Configuración de Usuarios - Elíseos Box & Fitness",

@@ -11,6 +11,11 @@
 import { adminDb } from '../../../core/firebase/admin.js';
 import { requirePermission } from '../../../../lib/server/requirePermission.js';
 import {
+  isSafeDocId,
+  pickAllowedFields,
+  sanitizeString,
+} from '../../../../lib/server/inputValidation.js';
+import {
   PORTAL_COLLECTIONS,
   normalizeEmail,
   findAllPortalUsersByEmail,
@@ -21,20 +26,50 @@ import {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+export const ALLOWED_CLIENT_UPDATE_FIELDS = [
+  'foto',
+  'nombre',
+  'apellidoPaterno',
+  'apellidoMaterno',
+  'edad',
+  'fechaNacimiento',
+  'ocupacion',
+  'genero',
+  'ladoDominante',
+  'telefono',
+  'telefonoContacto',
+  'telefonoEmergencia',
+  'nombreContactoEmergencia',
+  'contactoEmergencia',
+  'email',
+  'plataformaFitness',
+  'responsable',
+  'responsableId',
+  'esAtleta',
+  'deporte',
+  'numeroExpediente',
+  'notas',
+  'observaciones',
+  'status',
+  'activo',
+];
+
+const ALLOWED_CLIENT_STATUSES = new Set(['active', 'inactive']);
+
 export function createClienteByIdHandler(deps = {}) {
   const getAdminDb = () => deps.adminDb || adminDb;
   const checkPermission = deps.requirePermission || requirePermission;
 
   return async function handler(req, res) {
     const { id } = req.query || {};
-    const cleanId = String(id || '').trim();
 
-    if (!cleanId) {
+    if (!isSafeDocId(id)) {
       return res.status(400).json({
         success: false,
-        error: 'ID del cliente es requerido',
+        error: 'ID del cliente inválido o requerido',
       });
     }
+    const cleanId = id.trim();
 
     const requiredPerm =
       req.method === 'DELETE'
@@ -88,25 +123,48 @@ export function createClienteByIdHandler(deps = {}) {
         const body = req.body || {};
         const nowIso = new Date().toISOString();
 
-        // Excluir campos sensibles que nunca deben venir en PUT de perfil
-        const {
-          password: _pw,
-          confirmPassword: _cpw,
-          passwordHash: _ph,
-          salt: _s,
-          ...safeBody
-        } = body;
+        // SEC-13: whitelist estricta de campos editables (bloquea Mass Assignment de portalAccessEnabled, qrToken, createdBy, createdAt, creationOperationId, tipo, isMaster, rol, permissions, etc.)
+        const picked = pickAllowedFields(body, ALLOWED_CLIENT_UPDATE_FIELDS);
+        if (Object.keys(picked).length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'No se proporcionaron campos permitidos para actualizar.',
+          });
+        }
+
+        if (picked.status !== undefined) {
+          const cleanStatus = String(picked.status).trim().toLowerCase();
+          if (!ALLOWED_CLIENT_STATUSES.has(cleanStatus)) {
+            return res.status(400).json({
+              success: false,
+              error: 'Estado de cliente no válido. Utiliza "active" o "inactive".',
+            });
+          }
+          picked.status = cleanStatus;
+        }
 
         const updateData = {
-          ...safeBody,
           updatedAt: nowIso,
         };
+
+        for (const [key, val] of Object.entries(picked)) {
+          if (key === 'email' || key === 'status' || key === 'activo') continue;
+          if (key === 'edad') {
+            updateData.edad = Number.isFinite(Number(val)) ? parseInt(val, 10) || 0 : 0;
+          } else if (key === 'esAtleta') {
+            updateData.esAtleta = Boolean(val);
+          } else if (typeof val === 'string') {
+            updateData[key] = sanitizeString(val, key === 'notas' || key === 'observaciones' ? 2000 : 500);
+          } else {
+            updateData[key] = val;
+          }
+        }
 
         let emailChanged = false;
         let nextNormalizedEmail = normalizeEmail(existing.email);
 
-        if (body.email !== undefined) {
-          nextNormalizedEmail = normalizeEmail(body.email);
+        if (picked.email !== undefined) {
+          nextNormalizedEmail = normalizeEmail(picked.email);
           if (!nextNormalizedEmail || !EMAIL_REGEX.test(nextNormalizedEmail)) {
             return res.status(400).json({
               success: false,
@@ -134,14 +192,33 @@ export function createClienteByIdHandler(deps = {}) {
 
         const prevActive = existing.status !== 'inactive' && existing.activo !== false;
         const nextStatus =
-          body.status !== undefined
-            ? String(body.status)
-            : body.activo === false
+          picked.status !== undefined
+            ? picked.status
+            : picked.activo === false
             ? 'inactive'
+            : picked.activo === true
+            ? 'active'
             : existing.status || 'active';
-        const nextActive = nextStatus !== 'inactive' && body.activo !== false;
-        updateData.status = nextStatus;
-        updateData.activo = nextActive;
+        const nextActive = nextStatus !== 'inactive' && picked.activo !== false;
+        const accessStateChanged = prevActive !== nextActive;
+
+        // Evitar bypass de `clientes.access.manage` al suspender/reactivar desde PUT /api/clientes/[id]
+        if (accessStateChanged) {
+          const canManageAccess =
+            actor.isMaster === true || actor.permissions?.['clientes.access.manage'] === true;
+          if (!canManageAccess) {
+            return res.status(403).json({
+              success: false,
+              error: 'No tienes permiso para suspender o reactivar el acceso del miembro.',
+              requiredPermission: 'clientes.access.manage',
+            });
+          }
+        }
+
+        if (picked.status !== undefined || picked.activo !== undefined) {
+          updateData.status = nextStatus;
+          updateData.activo = nextActive;
+        }
 
         await clienteRef.update(updateData);
 

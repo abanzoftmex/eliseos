@@ -469,7 +469,15 @@ export default function HorariosCoachesPage({ initialCoaches = [] }) {
   );
 }
 
-export async function getServerSideProps() {
+export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'directorio.schedules.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   try {
     const { adminDb } = await import('../../core/firebase/admin');
 

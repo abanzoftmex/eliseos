@@ -356,6 +356,12 @@ function NuevoProductoPage() {
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'productos.create' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Crear Producto Único - Elíseos Box & Fitness",

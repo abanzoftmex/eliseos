@@ -26,7 +26,10 @@ rules_version = '2';
 //   - authRecoveryQueue/{opId}: Auth recovery queue; MASTER read only.
 //   - roles/{roleId}: Legacy finanzas role definitions; active staff read,
 //       MASTER write.
-//   - portalUserCredentials/{id}, portalUserOtp/{id}, portalUserSessions/{id}:
+//   - portalUserCredentials/{id}, portalUserOtp/{id}, portalUserSessions/{id},
+//     memberAccessAuditLogs/{logId}, nominasCoaches/{nominaId} (+ auditoria),
+//     coachTarifas/{tarifaId} (+ historial), cuposPorFecha/{lockId},
+//     accesosLocks/{lockId}, integrationSyncLocks/{lockId}:
 //       Server-only (Admin SDK); denied to all client SDK callers.
 //
 // Operational Collections (v2 permission-gated):
@@ -58,8 +61,8 @@ rules_version = '2';
 //   - settings: Financial settings (e.g., settings/emails).
 //   - sucursales: Branch catalog (active staff read, MASTER write).
 //   - shortUrls/{code}: Short code -> { consultaId, type, createdAt, views }.
-//       Public single-document `get` allowed for shared sheets `/f/[code]`;
-//       `list` and writes restricted to authorized staff.
+//       Server-only creation/resolution/deletion via Admin SDK (/f/[code],
+//       /api/s/create, /api/s/delete); read restricted to clinical staff.
 //
 // ===============================================================
 
@@ -75,7 +78,7 @@ service cloud.firestore {
     }
 
     function isMaster() {
-      return isAuthenticated() && request.auth.token.isMaster == true;
+      return isAuthenticated() && request.auth.token.get('isMaster', false) == true;
     }
 
     function isOwner(userId) {
@@ -90,23 +93,10 @@ service cloud.firestore {
       return isAuthenticated() && exists(userDocPath());
     }
 
-    function userData() {
-      return get(userDocPath()).data;
-    }
-
     function isActiveStaff() {
       return isMaster() || (
         hasUserDoc() &&
-        userData().get('activo', true) != false
-      );
-    }
-
-    function hasPermission(perm) {
-      return isMaster() || (
-        hasUserDoc() &&
-        userData().get('activo', true) != false &&
-        userData().get('permissions', {}) is map &&
-        userData().get('permissions', {}).get(perm, false) == true
+        get(userDocPath()).data.get('activo', true) != false
       );
     }
 
@@ -114,58 +104,75 @@ service cloud.firestore {
       return perms.get(perm, false) == true;
     }
 
-    function hasAny2(p1, p2) {
-      return isMaster() || (
-        hasUserDoc() &&
-        userData().get('activo', true) != false &&
-        userData().get('permissions', {}) is map &&
+    function staffHasPerm(perm) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        permTrue(perms, perm);
+    }
+
+    function staffHasAny2(p1, p2) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (permTrue(perms, p1) || permTrue(perms, p2));
+    }
+
+    function staffHasAny3(p1, p2, p3) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (permTrue(perms, p1) || permTrue(perms, p2) || permTrue(perms, p3));
+    }
+
+    function staffHasAny4(p1, p2, p3, p4) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
         (
-          permTrue(userData().get('permissions', {}), p1) ||
-          permTrue(userData().get('permissions', {}), p2)
-        )
-      );
+          permTrue(perms, p1) ||
+          permTrue(perms, p2) ||
+          permTrue(perms, p3) ||
+          permTrue(perms, p4)
+        );
+    }
+
+    function staffHasAny5(p1, p2, p3, p4, p5) {
+      let data = get(userDocPath()).data;
+      let perms = data.get('permissions', {});
+      return data.get('activo', true) != false &&
+        perms is map &&
+        (
+          permTrue(perms, p1) ||
+          permTrue(perms, p2) ||
+          permTrue(perms, p3) ||
+          permTrue(perms, p4) ||
+          permTrue(perms, p5)
+        );
+    }
+
+    function hasPermission(perm) {
+      return isMaster() || (hasUserDoc() && staffHasPerm(perm));
+    }
+
+    function hasAny2(p1, p2) {
+      return isMaster() || (hasUserDoc() && staffHasAny2(p1, p2));
     }
 
     function hasAny3(p1, p2, p3) {
-      return isMaster() || (
-        hasUserDoc() &&
-        userData().get('activo', true) != false &&
-        userData().get('permissions', {}) is map &&
-        (
-          permTrue(userData().get('permissions', {}), p1) ||
-          permTrue(userData().get('permissions', {}), p2) ||
-          permTrue(userData().get('permissions', {}), p3)
-        )
-      );
+      return isMaster() || (hasUserDoc() && staffHasAny3(p1, p2, p3));
     }
 
     function hasAny4(p1, p2, p3, p4) {
-      return isMaster() || (
-        hasUserDoc() &&
-        userData().get('activo', true) != false &&
-        userData().get('permissions', {}) is map &&
-        (
-          permTrue(userData().get('permissions', {}), p1) ||
-          permTrue(userData().get('permissions', {}), p2) ||
-          permTrue(userData().get('permissions', {}), p3) ||
-          permTrue(userData().get('permissions', {}), p4)
-        )
-      );
+      return isMaster() || (hasUserDoc() && staffHasAny4(p1, p2, p3, p4));
     }
 
     function hasAny5(p1, p2, p3, p4, p5) {
-      return isMaster() || (
-        hasUserDoc() &&
-        userData().get('activo', true) != false &&
-        userData().get('permissions', {}) is map &&
-        (
-          permTrue(userData().get('permissions', {}), p1) ||
-          permTrue(userData().get('permissions', {}), p2) ||
-          permTrue(userData().get('permissions', {}), p3) ||
-          permTrue(userData().get('permissions', {}), p4) ||
-          permTrue(userData().get('permissions', {}), p5)
-        )
-      );
+      return isMaster() || (hasUserDoc() && staffHasAny5(p1, p2, p3, p4, p5));
     }
 
     // ===============================================================
@@ -183,7 +190,7 @@ service cloud.firestore {
     function isValidUrl(url) {
       return url is string &&
         url.size() <= 2048 &&
-        (url.matches('^https://.*') || url.matches('^http://.*'));
+        url.matches('^https?://.*');
     }
 
     function isValidEmail(email) {
@@ -203,55 +210,48 @@ service cloud.firestore {
     }
 
     function isValidOptString(data, field, minLen, maxLen) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() >= minLen && v.size() <= maxLen);
     }
 
     function isValidOptEmail(data, field) {
-      return !(field in data) ||
-        data[field] == null ||
-        data[field] == '' ||
-        isValidEmail(data[field]);
+      let v = data.get(field, null);
+      return v == null || v == '' || isValidEmail(v);
     }
 
     function isValidOptUrl(data, field) {
-      return !(field in data) ||
-        data[field] == null ||
-        data[field] == '' ||
-        isValidUrl(data[field]);
+      let v = data.get(field, null);
+      return v == null || v == '' || isValidUrl(v);
     }
 
     function isValidOptBool(data, field) {
-      return !(field in data) || data[field] == null || data[field] is bool;
+      let v = data.get(field, null);
+      return v == null || v is bool;
     }
 
     function isValidOptDateOrTimestamp(data, field) {
-      return !(field in data) || data[field] == null || isValidDateOrTimestamp(data[field]);
+      let v = data.get(field, null);
+      return v == null || isValidDateOrTimestamp(v);
     }
 
     function isValidOptNonNegNumber(data, field, maxVal) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is number && data[field] >= 0 && data[field] <= maxVal);
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= 0 && v <= maxVal);
     }
 
     function isValidOptNumberRange(data, field, minVal, maxVal) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= minVal && v <= maxVal);
     }
 
     function isValidOptList(data, field, maxSize) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is list && data[field].size() <= maxSize);
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() <= maxSize);
     }
 
     function isValidOptMap(data, field, maxKeys) {
-      return !(field in data) ||
-        data[field] == null ||
-        (data[field] is map && data[field].keys().size() <= maxKeys);
+      let v = data.get(field, null);
+      return v == null || (v is map && v.keys().size() <= maxKeys);
     }
 
     function immutableField(field) {
@@ -333,6 +333,27 @@ service cloud.firestore {
         isValidOptDateOrTimestamp(data, 'actualizadoEl');
     }
 
+    function hasNoPrivilegedMemberFields(keys) {
+      return !keys.hasAny([
+        'isMaster',
+        'permissions',
+        'permissionModelVersion',
+        'permissionTemplate',
+        'rol',
+        'role',
+        'qrToken',
+        'portalAccessEnabled',
+        'passwordHash',
+        'salt'
+      ]);
+    }
+
+    function canUpdateMemberFields() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return hasNoPrivilegedMemberFields(changed) &&
+        (!changed.hasAny(['status', 'activo']) || hasPermission('clientes.access.manage'));
+    }
+
     function isValidMemberDoc(data) {
       return isValidOperationalDoc(data, 120) &&
         isValidOptString(data, 'nombre', 0, 150) &&
@@ -359,30 +380,50 @@ service cloud.firestore {
         isValidOptNonNegNumber(data, 'saldo', 100000000) &&
         isValidOptNonNegNumber(data, 'totalPagado', 100000000) &&
         isValidOptNonNegNumber(data, 'montoPagado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalValidado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalReportado', 100000000) &&
+        isValidOptString(data, 'estatus', 0, 40) &&
         isValidOptString(data, 'status', 0, 40) &&
         isValidOptString(data, 'estado', 0, 40) &&
+        isValidOptBool(data, 'isPaid') &&
+        isValidOptBool(data, 'paymentPendingValidation') &&
         isValidOptString(data, 'concepto', 0, 300) &&
         isValidOptString(data, 'descripcion', 0, 1000) &&
+        isValidOptString(data, 'tipo', 0, 60) &&
+        isValidOptString(data, 'ventaId', 0, 128) &&
+        isValidOptList(data, 'items', 200) &&
         isValidOptList(data, 'abonos', 200) &&
+        isValidOptList(data, 'abonosReportados', 200) &&
         isValidOptList(data, 'pagos', 200);
     }
 
     function isValidAssignmentDoc(data) {
       return isValidOperationalDoc(data, 80) &&
         isValidOptNonNegNumber(data, 'precio', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioOriginal', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioFinal', 100000000) &&
+        isValidOptNonNegNumber(data, 'precioTotal', 100000000) &&
+        isValidOptNumberRange(data, 'descuentoPorcentaje', 0, 100) &&
         isValidOptNonNegNumber(data, 'monto', 100000000) &&
         isValidOptNonNegNumber(data, 'montoPagado', 100000000) &&
         isValidOptNonNegNumber(data, 'total', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalValidado', 100000000) &&
+        isValidOptNonNegNumber(data, 'totalReportado', 100000000) &&
+        isValidOptBool(data, 'isPaid') &&
         isValidOptNonNegNumber(data, 'cantidad', 100000) &&
+        isValidOptNonNegNumber(data, 'numeroServicios', 100000) &&
         isValidOptNonNegNumber(data, 'sesionesUsadas', 100000) &&
         isValidOptNonNegNumber(data, 'sesionesTotales', 100000) &&
+        isValidOptNonNegNumber(data, 'validityDays', 3650) &&
         isValidOptString(data, 'status', 0, 40) &&
         isValidOptString(data, 'estado', 0, 40) &&
         isValidOptString(data, 'estadoPago', 0, 40) &&
         isValidOptString(data, 'userId', 0, 128) &&
         isValidOptString(data, 'clienteId', 0, 128) &&
         isValidOptList(data, 'abonos', 200) &&
-        isValidOptList(data, 'asistencias', 500);
+        isValidOptList(data, 'abonosReportados', 200) &&
+        isValidOptList(data, 'asistencias', 500) &&
+        isValidOptList(data, 'sessionsTaken', 500);
     }
 
     function isValidClinicalNoteDoc(data) {
@@ -439,6 +480,8 @@ service cloud.firestore {
         isValidOptNonNegNumber(data, 'precio', 100000000) &&
         isValidOptNonNegNumber(data, 'price', 100000000) &&
         isValidOptNonNegNumber(data, 'stock', 10000000) &&
+        isValidOptNonNegNumber(data, 'inventarioInicial', 10000000) &&
+        isValidOptNonNegNumber(data, 'inventarioActual', 10000000) &&
         isValidOptNonNegNumber(data, 'cantidad', 10000000) &&
         isValidOptNonNegNumber(data, 'sesiones', 100000) &&
         isValidOptBool(data, 'activo') &&
@@ -574,23 +617,6 @@ service cloud.firestore {
         isValidOptDateOrTimestamp(data, 'updatedAt');
     }
 
-    function isValidShortUrlCreate(data) {
-      return hasRequiredFields(['consultaId', 'type', 'views']) &&
-        hasOnlyAllowedFields(['consultaId', 'type', 'createdAt', 'views']) &&
-        data.consultaId is string && data.consultaId.size() >= 1 && data.consultaId.size() <= 128 &&
-        data.type in ['normal', 'atleta'] &&
-        data.views is int && data.views == 0 &&
-        isValidOptDateOrTimestamp(data, 'createdAt');
-    }
-
-    function isValidShortUrlUpdate(data) {
-      return hasOnlyAllowedFields(['consultaId', 'type', 'createdAt', 'views']) &&
-        immutableField('consultaId') &&
-        immutableField('createdAt') &&
-        (!('type' in data) || data.type in ['normal', 'atleta']) &&
-        (!('views' in data) || (data.views is int && data.views >= 0 && data.views <= 100000000));
-    }
-
     // ===============================================================
     // System / Auth / RBAC / Audit Rules
     // ===============================================================
@@ -602,7 +628,7 @@ service cloud.firestore {
     }
 
     match /directorio/{dirId} {
-      allow read: if hasAny3('directorio.view', 'clases.create', 'clases.edit');
+      allow read: if hasAny4('directorio.view', 'clases.create', 'clases.edit', 'dashboard.view');
       allow create, update, delete: if false; // Admin SDK only (/api/directorio/*)
     }
 
@@ -622,7 +648,7 @@ service cloud.firestore {
       allow delete: if isMaster();
     }
 
-    // Portal de clientes/atletas (100% Admin SDK / servidor)
+    // Colecciones 100% server-only (Admin SDK): Portal, Auditoría, Nóminas, Tarifas y Locks
     match /portalUserCredentials/{docId} {
       allow read, write: if false;
     }
@@ -635,23 +661,61 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /memberAccessAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /nominasCoaches/{nominaId} {
+      allow read, write: if false;
+
+      match /auditoria/{auditId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /coachTarifas/{tarifaId} {
+      allow read, write: if false;
+
+      match /historial/{histId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /cuposPorFecha/{lockId} {
+      allow read, write: if false;
+    }
+
+    match /accesosLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    match /integrationSyncLocks/{lockId} {
+      allow read, write: if false;
+    }
+
     // ===============================================================
     // Members (clientes & atletas) + Subcollections + CollectionGroups
     // ===============================================================
 
     match /clientes/{clienteId} {
-      allow read: if hasAny2('clientes.view', 'finanzas.configuracion.manage');
-      allow create: if hasPermission('clientes.create') && isValidMemberDoc(request.resource.data);
-      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+      allow read: if hasAny4('clientes.view', 'finanzas.configuracion.manage', 'ventas.create', 'dashboard.view');
+      allow create: if hasPermission('clientes.create') &&
         isValidMemberDoc(request.resource.data) &&
-        immutableCreatedAt();
+        hasNoPrivilegedMemberFields(request.resource.data.keys());
+      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+        canUpdateMemberFields() &&
+        immutableCreatedAt() &&
+        isValidMemberDoc(request.resource.data);
       allow delete: if hasPermission('clientes.delete');
 
       match /cargos/{cargoId} {
         allow read: if hasAny2('clientes.account.view', 'finanzas.cuentasPorCobrar.manage');
         allow create: if hasAny3('ventas.create', 'paquetes.assign', 'productos.assign') &&
-          isValidCargoDoc(request.resource.data);
-        allow update: if hasAny3('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage', 'ventas.create') &&
+          isValidCargoDoc(request.resource.data) &&
+          (!('montoPagado' in request.resource.data) || request.resource.data.montoPagado == 0) &&
+          (!('totalValidado' in request.resource.data) || request.resource.data.totalValidado == 0) &&
+          (!('isPaid' in request.resource.data) || request.resource.data.isPaid == false);
+        allow update: if hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage') &&
           isValidCargoDoc(request.resource.data) &&
           immutableCreatedAt();
         allow delete: if hasAny2('ventas.cancel', 'finanzas.movimientos.delete');
@@ -663,7 +727,11 @@ service cloud.firestore {
           isValidAssignmentDoc(request.resource.data);
         allow update: if hasAny4('paquetes.assign', 'ventas.create', 'finanzas.abonos.validate', 'accesos.register') &&
           isValidAssignmentDoc(request.resource.data) &&
-          immutableCreatedAt();
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['montoPagado']) ||
+            hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage')
+          );
         allow delete: if hasAny2('paquetes.assign', 'ventas.cancel');
       }
 
@@ -683,7 +751,11 @@ service cloud.firestore {
           isValidAssignmentDoc(request.resource.data);
         allow update: if hasAny3('clases.enrollments.manage', 'clases.attendance.manage', 'finanzas.abonos.validate') &&
           isValidAssignmentDoc(request.resource.data) &&
-          immutableCreatedAt();
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalValidado', 'isPaid']) ||
+            hasPermission('finanzas.abonos.validate')
+          );
         allow delete: if hasPermission('clases.enrollments.manage');
       }
 
@@ -703,18 +775,24 @@ service cloud.firestore {
     }
 
     match /atletas/{atletaId} {
-      allow read: if hasAny2('clientes.view', 'finanzas.configuracion.manage');
-      allow create: if hasPermission('clientes.create') && isValidMemberDoc(request.resource.data);
-      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+      allow read: if hasAny4('clientes.view', 'finanzas.configuracion.manage', 'ventas.create', 'dashboard.view');
+      allow create: if hasPermission('clientes.create') &&
         isValidMemberDoc(request.resource.data) &&
-        immutableCreatedAt();
+        hasNoPrivilegedMemberFields(request.resource.data.keys());
+      allow update: if hasAny2('clientes.edit', 'finanzas.configuracion.manage') &&
+        canUpdateMemberFields() &&
+        immutableCreatedAt() &&
+        isValidMemberDoc(request.resource.data);
       allow delete: if hasPermission('clientes.delete');
 
       match /cargos/{cargoId} {
         allow read: if hasAny2('clientes.account.view', 'finanzas.cuentasPorCobrar.manage');
         allow create: if hasAny3('ventas.create', 'paquetes.assign', 'productos.assign') &&
-          isValidCargoDoc(request.resource.data);
-        allow update: if hasAny3('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage', 'ventas.create') &&
+          isValidCargoDoc(request.resource.data) &&
+          (!('montoPagado' in request.resource.data) || request.resource.data.montoPagado == 0) &&
+          (!('totalValidado' in request.resource.data) || request.resource.data.totalValidado == 0) &&
+          (!('isPaid' in request.resource.data) || request.resource.data.isPaid == false);
+        allow update: if hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage') &&
           isValidCargoDoc(request.resource.data) &&
           immutableCreatedAt();
         allow delete: if hasAny2('ventas.cancel', 'finanzas.movimientos.delete');
@@ -726,7 +804,11 @@ service cloud.firestore {
           isValidAssignmentDoc(request.resource.data);
         allow update: if hasAny4('paquetes.assign', 'ventas.create', 'finanzas.abonos.validate', 'accesos.register') &&
           isValidAssignmentDoc(request.resource.data) &&
-          immutableCreatedAt();
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['montoPagado']) ||
+            hasAny2('finanzas.abonos.validate', 'finanzas.cuentasPorCobrar.manage')
+          );
         allow delete: if hasAny2('paquetes.assign', 'ventas.cancel');
       }
 
@@ -746,7 +828,11 @@ service cloud.firestore {
           isValidAssignmentDoc(request.resource.data);
         allow update: if hasAny3('clases.enrollments.manage', 'clases.attendance.manage', 'finanzas.abonos.validate') &&
           isValidAssignmentDoc(request.resource.data) &&
-          immutableCreatedAt();
+          immutableCreatedAt() &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalValidado', 'isPaid']) ||
+            hasPermission('finanzas.abonos.validate')
+          );
         allow delete: if hasPermission('clases.enrollments.manage');
       }
 
@@ -849,12 +935,13 @@ service cloud.firestore {
     }
 
     match /citas/{citaId} {
-      allow read: if hasAny2('clientes.clinical.view', 'clientes.view');
-      allow create: if hasAny2('clientes.clinical.edit', 'clientes.edit') &&
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create: if hasPermission('clientes.clinical.edit') &&
         isValidClinicalDoc(request.resource.data);
-      allow update: if hasAny2('clientes.clinical.edit', 'clientes.edit') &&
+      allow update: if hasPermission('clientes.clinical.edit') &&
         isValidClinicalDoc(request.resource.data) &&
-        immutableCreatedAt();
+        immutableCreatedAt() &&
+        immutableField('clienteId');
       allow delete: if hasPermission('clientes.clinical.edit');
     }
 
@@ -879,7 +966,8 @@ service cloud.firestore {
         isValidOperationalDoc(request.resource.data, 60);
       allow update: if hasPermission('clientes.passport.manage') &&
         isValidOperationalDoc(request.resource.data, 60) &&
-        immutableCreatedAt();
+        immutableCreatedAt() &&
+        immutableField('userId');
       allow delete: if hasPermission('clientes.passport.manage');
 
       match /sellos/{selloId} {
@@ -947,9 +1035,15 @@ service cloud.firestore {
       allow read: if hasAny3('productos.view', 'ventas.view', 'clientes.view');
       allow create: if hasPermission('productos.create') &&
         isValidCatalogProductDoc(request.resource.data);
-      allow update: if hasAny2('productos.edit', 'productos.inventory.manage') &&
-        isValidCatalogProductDoc(request.resource.data) &&
-        immutableCreatedAt();
+      allow update: if (
+        hasAny2('productos.edit', 'productos.inventory.manage') ||
+        (
+          hasPermission('ventas.create') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inventarioInicial', 'inventarioActual', 'updatedAt'])
+        )
+      ) &&
+        immutableCreatedAt() &&
+        isValidCatalogProductDoc(request.resource.data);
       allow delete: if hasPermission('productos.delete');
     }
 
@@ -1143,14 +1237,9 @@ service cloud.firestore {
     }
 
     match /shortUrls/{code} {
-      // Public single-document lookup only (NO list) to support shared sheets /f/[code]
-      allow get: if true;
-      allow list: if hasAny3('clientes.clinical.view', 'clientes.history.view', 'clientes.view');
-      allow create: if hasPermission('clientes.clinical.edit') &&
-        isValidShortUrlCreate(request.resource.data);
-      allow update: if hasPermission('clientes.clinical.edit') &&
-        isValidShortUrlUpdate(request.resource.data);
-      allow delete: if hasPermission('clientes.clinical.edit');
+      // Resolution (/f/[code]) and writes (/api/s/create, /api/s/delete) are 100% Admin SDK
+      allow read: if hasPermission('clientes.clinical.view');
+      allow create, update, delete: if false;
     }
 
     // ===============================================================

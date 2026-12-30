@@ -36,6 +36,14 @@ export default function EditarDirectorio({ profesional, accountSummary }) {
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'directorio.edit',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {

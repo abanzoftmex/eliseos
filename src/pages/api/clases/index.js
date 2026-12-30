@@ -1,114 +1,45 @@
-import { 
-  getClasses,
-  createClass,
-  uploadClassImage
-} from '../../../../lib/firebase/classesService';
-import { requirePermission } from '../../../../lib/server/requirePermission';
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../lib/server/requirePermission.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../lib/server/memberLookupAdmin.js';
+import { createClassAdmin, listClassesAdmin } from '../../../../lib/server/classesAdminService.js';
 
-export default async function handler(req, res) {
-  switch (req.method) {
-    case 'GET': {
-      const actor = await requirePermission(req, res, 'clases.view');
+export function createClasesIndexHandler(deps = {}) {
+  const checkPermission = deps.requirePermission || requirePermission;
+  const dbSvc = deps.adminDb || adminDb;
+
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
+
+    if (req.method === 'GET') {
+      const actor = await checkPermission(req, res, 'clases.view');
       if (!actor) return;
-      return handleGetClasses(req, res);
+
+      try {
+        const { tipo, status, fecha, instructor, limit } = req.query || {};
+        const classes = await listClassesAdmin({ tipo, status, fecha, instructor, limit }, dbSvc);
+        return res.status(200).json({ success: true, data: classes });
+      } catch (error) {
+        return handleApiError(res, error, 'Error in GET /api/clases', 'Error interno del servidor');
+      }
     }
-    case 'POST': {
-      const actor = await requirePermission(req, res, 'clases.create');
+
+    if (req.method === 'POST') {
+      const actor = await checkPermission(req, res, 'clases.create');
       if (!actor) return;
-      return handleCreateClass(req, res);
+
+      try {
+        const created = await createClassAdmin(req.body, actor, dbSvc);
+        return res.status(201).json({
+          success: true,
+          data: created,
+        });
+      } catch (error) {
+        return handleApiError(res, error, 'Error in POST /api/clases', 'Error interno del servidor');
+      }
     }
-    default:
-      return res.status(405).json({ error: 'Método no permitido' });
-  }
+
+    return res.status(405).json({ error: 'Método no permitido' });
+  };
 }
 
-async function handleGetClasses(req, res) {
-  try {
-    const { 
-      tipo,
-      status,
-      fecha,
-      instructor,
-      limit
-    } = req.query;
-
-    const filters = {};
-    
-    if (tipo) filters.tipo = tipo;
-    if (status) filters.status = status;
-    if (fecha) filters.fecha = fecha;
-    if (instructor) filters.instructor = instructor;
-    if (limit) filters.limit = parseInt(limit);
-
-    const result = await getClasses(filters);
-    
-    if (result.success) {
-      res.status(200).json({
-        success: true,
-        data: result.classes
-      });
-    } else {
-      res.status(500).json({
-        success: false,
-        error: result.error
-      });
-    }
-  } catch (error) {
-    console.error('Error in handleGetClasses:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Error interno del servidor'
-    });
-  }
-}
-
-async function handleCreateClass(req, res) {
-  try {
-    const classData = req.body;
-
-    // Validaciones básicas
-    if (!classData.nombre || !classData.nombre.trim()) {
-      return res.status(400).json({
-        success: false,
-        error: 'El nombre de la clase es requerido'
-      });
-    }
-
-    if (!classData.instructor || !classData.instructor.trim()) {
-      return res.status(400).json({
-        success: false,
-        error: 'El instructor es requerido'
-      });
-    }
-
-    if (!classData.fechaHora) {
-      return res.status(400).json({
-        success: false,
-        error: 'La fecha y hora son requeridas'
-      });
-    }
-
-    const result = await createClass(classData);
-    
-    if (result.success) {
-      res.status(201).json({
-        success: true,
-        data: {
-          classId: result.classId,
-          class: result.classData
-        }
-      });
-    } else {
-      res.status(400).json({
-        success: false,
-        error: result.error
-      });
-    }
-  } catch (error) {
-    console.error('Error in handleCreateClass:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Error interno del servidor'
-    });
-  }
-}
+export default createClasesIndexHandler();

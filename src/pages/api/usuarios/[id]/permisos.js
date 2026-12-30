@@ -4,19 +4,20 @@
  * - PUT: Actualiza permisos individuales / plantilla de un empleado no-MASTER con auditoría.
  */
 
-import { adminAuth, adminDb } from '../../../../core/firebase/admin';
-import { requireAnyPermission } from '../../../../../lib/server/requirePermission';
-import { isVerifiedMasterIdentity } from '../../../../../lib/server/masterAccounts';
+import { adminAuth, adminDb } from '../../../../core/firebase/admin.js';
+import { requireAnyPermission } from '../../../../../lib/server/requirePermission.js';
+import { isVerifiedMasterIdentity } from '../../../../../lib/server/masterAccounts.js';
+import { isSafeDocId } from '../../../../../lib/server/inputValidation.js';
 import {
   normalizePermissionsInput,
   resolveEffectivePermissions,
   deriveLegacyFinanzasRole,
   validatePermissionDelegation,
-} from '../../../../../lib/permissions/resolver';
+} from '../../../../../lib/permissions/resolver.js';
 import {
   getTemplateById,
   diffPermissionsFromTemplate,
-} from '../../../../../lib/permissions/templates';
+} from '../../../../../lib/permissions/templates.js';
 
 export function createUserPermissionsHandler(deps = {}) {
   const getAdminAuth = () => deps.adminAuth || adminAuth;
@@ -25,9 +26,10 @@ export function createUserPermissionsHandler(deps = {}) {
 
   return async function handler(req, res) {
     const { id } = req.query || {};
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'ID de usuario requerido.' });
+    if (!isSafeDocId(id)) {
+      return res.status(400).json({ success: false, error: 'ID de usuario inválido o requerido.' });
     }
+    const cleanId = id.trim();
 
     const authSvc = getAdminAuth();
     const dbSvc = getAdminDb();
@@ -47,7 +49,7 @@ export function createUserPermissionsHandler(deps = {}) {
       if (!actor) return;
 
       try {
-        const userSnap = await dbSvc.collection('users').doc(id).get();
+        const userSnap = await dbSvc.collection('users').doc(cleanId).get();
         if (!userSnap.exists) {
           return res.status(404).json({ success: false, error: 'Usuario no encontrado.' });
         }
@@ -55,14 +57,43 @@ export function createUserPermissionsHandler(deps = {}) {
         const userDoc = userSnap.data() || {};
         let authUser = null;
         try {
-          authUser = await authSvc.getUser(id);
+          authUser = await authSvc.getUser(cleanId);
         } catch {
           authUser = null;
         }
 
         const isMaster =
           authUser?.customClaims?.isMaster === true ||
-          (userDoc.isMaster === true && isVerifiedMasterIdentity(id, userDoc.email));
+          (userDoc.isMaster === true && isVerifiedMasterIdentity(cleanId, userDoc.email));
+
+        // SEC-15: impedir IDOR y enumeración de cuentas MASTER o ajenas a Directorio para no-MASTER
+        if (actor.isMaster !== true) {
+          if (isMaster) {
+            return res.status(403).json({
+              success: false,
+              error: 'Solo una cuenta MASTER puede consultar los permisos de cuentas MASTER.',
+            });
+          }
+
+          if (actor.uid !== cleanId) {
+            if (!userDoc.directorioId) {
+              return res.status(403).json({
+                success: false,
+                error: 'No tienes autorización para consultar los permisos de esta cuenta.',
+              });
+            }
+            const canInspectStaffPerms =
+              actor.permissions?.['directorio.edit'] === true ||
+              actor.permissions?.['directorio.managePermissions'] === true ||
+              actor.permissions?.['configuracion.permissions.manage'] === true;
+            if (!canInspectStaffPerms) {
+              return res.status(403).json({
+                success: false,
+                error: 'No tienes permiso para consultar los permisos de otros usuarios.',
+              });
+            }
+          }
+        }
 
         const effectivePermissions = resolveEffectivePermissions({ userDoc, isMaster });
         const diff = diffPermissionsFromTemplate(
@@ -73,7 +104,7 @@ export function createUserPermissionsHandler(deps = {}) {
         return res.status(200).json({
           success: true,
           data: {
-            uid: id,
+            uid: cleanId,
             email: userDoc.email || authUser?.email || '',
             nombre: userDoc.nombre || '',
             isMaster,
@@ -101,10 +132,18 @@ export function createUserPermissionsHandler(deps = {}) {
       if (!actor) return;
 
       // Prohibir auto-modificación de permisos
-      if (actor.uid === id) {
+      if (actor.uid === cleanId) {
         return res.status(403).json({
           success: false,
           error: 'No puedes modificar tus propios permisos.',
+        });
+      }
+
+      // Solo MASTER puede administrar permisos de otros usuarios (SEC-07)
+      if (actor.isMaster !== true) {
+        return res.status(403).json({
+          success: false,
+          error: 'Solo una cuenta MASTER puede administrar los permisos de otros usuarios.',
         });
       }
 
@@ -116,7 +155,7 @@ export function createUserPermissionsHandler(deps = {}) {
       }
 
       try {
-        const userRef = dbSvc.collection('users').doc(id);
+        const userRef = dbSvc.collection('users').doc(cleanId);
         const userSnap = await userRef.get();
         if (!userSnap.exists) {
           return res.status(404).json({ success: false, error: 'Usuario no encontrado.' });
@@ -125,7 +164,7 @@ export function createUserPermissionsHandler(deps = {}) {
         const targetDoc = userSnap.data() || {};
         let targetAuthUser = null;
         try {
-          targetAuthUser = await authSvc.getUser(id);
+          targetAuthUser = await authSvc.getUser(cleanId);
         } catch {
           targetAuthUser = null;
         }
@@ -133,7 +172,7 @@ export function createUserPermissionsHandler(deps = {}) {
         const targetIsMaster =
           targetAuthUser?.customClaims?.isMaster === true ||
           targetDoc.isMaster === true ||
-          isVerifiedMasterIdentity(id, targetDoc.email || targetAuthUser?.email);
+          isVerifiedMasterIdentity(cleanId, targetDoc.email || targetAuthUser?.email);
 
         if (targetIsMaster) {
           return res.status(403).json({
@@ -150,8 +189,12 @@ export function createUserPermissionsHandler(deps = {}) {
 
         const delegation = validatePermissionDelegation({
           actorIsMaster: actor.isMaster,
+          actorUid: actor.uid,
+          targetUid: cleanId,
+          actorPermissions: actor.permissions,
           previousPermissions,
           nextPermissions,
+          requireMasterOnly: true,
         });
         if (!delegation.allowed) {
           return res.status(403).json({
@@ -196,7 +239,7 @@ export function createUserPermissionsHandler(deps = {}) {
           action: 'permissions_updated',
           actorUid: actor.uid,
           actorEmail: actor.email,
-          targetUid: id,
+          targetUid: cleanId,
           targetEmail: targetDoc.email || '',
           directorioId: targetDoc.directorioId || null,
           previousTemplate: targetDoc.permissionTemplate || null,
@@ -213,7 +256,7 @@ export function createUserPermissionsHandler(deps = {}) {
           success: true,
           message: 'Permisos actualizados exitosamente.',
           data: {
-            uid: id,
+            uid: cleanId,
             isMaster: false,
             permissionTemplate: nextTemplate,
             permissions: nextPermissions,

@@ -7,6 +7,12 @@ export default function NuevoContactoPage() {
 
 // Server-side props para protección de ruta
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'directorio.create' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Nuevo Coach / Staff - Elíseos Box & Fitness",

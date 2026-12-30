@@ -21,10 +21,28 @@ export default async function handler(req, res) {
       .orderBy('nombre', 'asc')
       .get();
 
-    let profesionalesData = directorioSnapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    const canViewFullDirectory =
+      actor.isMaster === true || actor.permissions?.['directorio.view'] === true;
+
+    let profesionalesData = directorioSnapshot.docs.map((doc) => {
+      const data = doc.data() || {};
+      if (canViewFullDirectory) {
+        return { id: doc.id, ...data };
+      }
+      // Mínimo privilegio: usuarios que solo gestionan clases reciben proyección de selector
+      return {
+        id: doc.id,
+        nombre: data.nombre || '',
+        apellidoPaterno: data.apellidoPaterno || '',
+        apellidoMaterno: data.apellidoMaterno || '',
+        puesto: data.puesto || data.ocupacion || '',
+        especialidad: data.especialidad || '',
+        tipo: data.tipo || 'Staff',
+        activo: data.activo !== false,
+        status: data.status || 'active',
+        foto: data.foto || '',
+      };
+    });
 
     if (search.trim()) {
       const lowerSearchTerm = search.toLowerCase();

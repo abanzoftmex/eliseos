@@ -15,7 +15,7 @@ import FileUpload from "../ui/FileUpload";
 import { conceptService } from "../../lib/services/conceptService";
 import { subconceptService } from "../../lib/services/subconceptService";
 import { paymentService } from "../../lib/services/paymentService";
-import { sendEmailWithRateLimit } from "../../lib/utils";
+import { sendFinancialNotification } from "../../lib/utils";
 
 const TransactionForm = ({
   type,
@@ -375,122 +375,15 @@ const TransactionForm = ({
           }
         }
         toast.success("Transacción creada exitosamente");
-        // If it's an expense (salida), notify accountant
-        if (transactionData.type === "salida") {
+        // If it's an expense (salida), notify accountant via server-side template
+        if (transactionData.type === "salida" && result?.id) {
           try {
-                const { accountantEmails } = await settingsService.getEmails();
-                const recipients = Array.isArray(accountantEmails)
-                  ? accountantEmails
-                  : [];
-                if (recipients.length > 0) {
-                  // Obtener información del general, concepto y subconcepto
-                  let conceptName = "N/A";
-                  let subconceptName = "N/A";
-                  let generalName = "N/A";
-                  let providerName = "N/A";
-                  let providerInfo = "";
-                  
-                  try {
-                    // Obtener datos del concepto si está disponible
-                    if (transactionData.conceptId) {
-                      try {
-                        const conceptData = await conceptService.getById(transactionData.conceptId);
-                        conceptName = conceptData?.name || "N/A";
-                        const genId = transactionData.generalId || conceptData?.generalId;
-                        if (genId) {
-                          try {
-                            const genData = await generalService.getById(genId);
-                            generalName = genData?.name || generalName;
-                          } catch (e) {
-                            console.error("Error getting general:", e);
-                          }
-                        }
-                      } catch (err) {
-                        console.error("Error getting concept:", err);
-                      }
-                    }
-                    
-                    // Obtener datos del subconcepto si está disponible
-                    if (transactionData.subconceptId) {
-                      try {
-                        const subData = await subconceptService.getById(transactionData.subconceptId);
-                        subconceptName = subData?.name || "N/A";
-                      } catch (err) {
-                        console.error("Error getting subconcept:", err);
-                      }
-                    }
-                    
-                    // Obtener datos del proveedor si está disponible
-                    if (transactionData.providerId) {
-                      try {
-                        const providerResponse = await fetch(`/api/providers/${transactionData.providerId}`);
-                        if (providerResponse.ok) {
-                          const providerData = await providerResponse.json();
-                          providerName = providerData.name || "N/A";
-                          providerInfo = `
-                          <li><strong>Proveedor:</strong> ${providerData.name || "N/A"}
-                            ${providerData.rfc ? `<br>RFC: ${providerData.rfc}` : ""}
-                          </li>`;
-                          
-                          // Añadir información bancaria si está disponible
-                          if (providerData.bankAccounts && providerData.bankAccounts.length > 0) {
-                            const account = providerData.bankAccounts[0];
-                            providerInfo += `
-                            <li>
-                              <strong>Cuenta bancaria:</strong>
-                              <ul>
-                                <li>Banco: ${account.bank || 'N/A'}</li>
-                                <li>Cuenta: ${account.accountNumber || 'N/A'}</li>
-                                <li>CLABE: ${account.clabe || 'N/A'}</li>
-                              </ul>
-                            </li>`;
-                          }
-                        }
-                      } catch (err) {
-                        console.error("Error fetching provider:", err);
-                      }
-                  }
-                  } catch (err) {
-                    console.error("Error fetching transaction details:", err);
-                  }
-                  
-                  // Información de división
-                  const divisionInfo = transactionData.division ? 
-                    `<li><strong>División:</strong> ${transactionData.division}</li>` : "";
-                  
-                  // Importar el template de correo
-                  const { createEmailTemplate, createExpenseNotificationContent } = await import('../../lib/emailTemplates');
-                  
-                  const subject = `Favor de cubrir este gasto - ${conceptName} - #${String(result.id).slice(-8)}`;
-                  
-                  // Crear el contenido del correo usando el template
-                  const emailContent = createExpenseNotificationContent({
-                    amount: parseFloat(transactionData.amount).toFixed(2),
-                    date: transactionData.date.toLocaleDateString("es-MX"),
-                    conceptName,
-                    descriptionName: undefined, // obsolete
-                    providerInfo,
-                    divisionInfo,
-                    txId: result.id,
-                    detailUrl: `${window.location.origin}/admin/transacciones/detalle/${result.id}`,
-                    generalName,
-                    subconceptName,
-                    freeDescription: transactionData.description
-                  });
-                  
-                  // Aplicar el template completo
-                  const html = createEmailTemplate({
-                    title: 'Solicitud de Pago',
-                    content: emailContent
-                  });
-                  for (const to of recipients) {
-                    try {
-                      await sendEmailWithRateLimit(to, subject, html);
-                    } catch (e) {
-                      console.error("Error sending to recipient", to, e);
-                    }
-                  }
-                }
+            await sendFinancialNotification({
+              template: "expense_request",
+              transactionId: result.id,
+              deliveryMode: "auto",
+              idempotencyKey: `expense_request:${result.id}`,
+            });
           } catch (err) {
             console.error("Error sending accountant notification:", err);
           }

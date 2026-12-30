@@ -713,6 +713,12 @@ function ProductosPage() {
 }
 
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'productos.view' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Gestión de Productos Únicos - Elíseos Box & Fitness",

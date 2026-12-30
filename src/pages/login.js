@@ -333,3 +333,29 @@ export default function LoginPage() {
     </div>
   );
 }
+
+export async function getServerSideProps(context) {
+  const {
+    verifyServerSession,
+    buildClearSessionCookies,
+    hasAnyAuthRelatedCookie,
+  } = await import('../../lib/server/authSession');
+
+  context.res?.setHeader?.('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
+  if (hasAnyAuthRelatedCookie(context.req)) {
+    const session = await verifyServerSession(context.req);
+    if (session.authenticated && session.user) {
+      return {
+        redirect: {
+          destination: '/dashboard',
+          permanent: false,
+        },
+      };
+    }
+    // Limpiar cookie expirada, revocada, forjada o legacy para evitar bucles
+    context.res?.setHeader?.('Set-Cookie', buildClearSessionCookies());
+  }
+
+  return { props: {} };
+}

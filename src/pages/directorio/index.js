@@ -50,18 +50,24 @@ function DirectorioPage({ initialProfesionales }) {
 
 // Implementar SSR para mejorar SEO y rendimiento inicial
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'directorio.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   try {
-    // Cargar datos iniciales de profesionales en el servidor
-    const protocol = context.req?.headers['x-forwarded-proto'] || 'http';
-    const host = context.req?.headers?.host;
-    const baseUrl = process.env.VERCEL_URL 
-      ? `https://${process.env.VERCEL_URL}` 
-      : (process.env.NEXTAUTH_URL || (host ? `${protocol}://${host}` : ''));
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
 
     // Reenviar cookie de sesión para autorización SSR
     const directorioResponse = await fetch(`${baseUrl}/api/directorio?limit=50`, {
       headers: {
-        cookie: context.req?.headers?.cookie || '',
+        cookie: auth.cookieHeader,
       },
     });
     const directorioResult = await directorioResponse.json();

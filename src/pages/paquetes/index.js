@@ -835,6 +835,12 @@ function PaquetesPage() {
 
 // Implementar SSR para la página de paquetes
 export async function getServerSideProps(context) {
+  const { requirePageAuth } = await import('../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, { permission: 'paquetes.view' });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   return {
     props: {
       title: "Gestión de Paquetes / Planes - Elíseos Box & Fitness",

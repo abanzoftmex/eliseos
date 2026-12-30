@@ -2,8 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import Image from 'next/image';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../../../lib/firebase';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faCheck,
@@ -27,9 +25,8 @@ const HistoriaClinicaPublicaPage = () => {
   // Siempre en modo solo lectura
   const isViewMode = true;
   
-  // ID de la consulta (se obtiene del shortener)
-  const [consultaId, setConsultaId] = useState(null);
-  const [clienteId, setClienteId] = useState(null);
+  // Estado de carga de la consulta mediada por servidor
+  const [consultaLoaded, setConsultaLoaded] = useState(false);
 
   // Estados principales
   const [isLoading, setIsLoading] = useState(false);
@@ -424,48 +421,37 @@ const HistoriaClinicaPublicaPage = () => {
     };
   };
 
-  // Cargar datos al inicializar - resolver código corto primero
+  // Cargar datos al inicializar mediante API segura (/api/s/[code], sin lecturas cliente a Firestore)
   const resolveAndLoadData = useCallback(async () => {
     setLoadingData(true);
+    setError(null);
     try {
-      // Resolver el código corto para obtener consultaId
-      const response = await fetch(`/api/s/${code}`);
+      const response = await fetch(`/api/s/${encodeURIComponent(code)}`);
       if (!response.ok) {
-        console.error('Código no encontrado');
+        const errPayload = await response.json().catch(() => ({}));
+        setError(errPayload.error || 'Enlace no encontrado, expirado o revocado.');
+        setConsultaLoaded(false);
         setLoadingData(false);
         return;
       }
-      
-      const { consultaId: resolvedConsultaId } = await response.json();
-      setConsultaId(resolvedConsultaId);
-      
-      // Cargar la consulta
-      const consultaDoc = await getDoc(doc(db, 'consultas', resolvedConsultaId));
-      if (!consultaDoc.exists()) {
-        console.error('Consulta no encontrada');
-        setLoadingData(false);
-        return;
-      }
-      
-      const consultaData = consultaDoc.data();
-      const answers = consultaData.answers || {};
-      setClienteId(consultaData.clienteId);
-      
-      // Cargar información del cliente
-      let clienteData = null;
-      if (consultaData.clienteId) {
-        const clienteDoc = await getDoc(doc(db, 'clientes', consultaData.clienteId));
-        if (clienteDoc.exists()) {
-          clienteData = clienteDoc.data();
-          setCliente(clienteData);
-        }
-      }
-      
+
+      const payload = await response.json();
+      const answers = payload?.consulta?.answers || {};
+      const paciente = payload?.paciente || {};
+      const clienteData = {
+        nombre: paciente.nombreDisplay || 'Miembro',
+        apellidos: '',
+        foto: paciente.foto || null,
+      };
+      setCliente(clienteData);
+
       const mergedData = safelyMergeFormData(answers, clienteData);
       setFormData(mergedData);
-      
-    } catch (error) {
-      console.error('Error loading data:', error);
+      setConsultaLoaded(true);
+    } catch (loadErr) {
+      console.error('Error loading shared clinical record:', loadErr);
+      setError('No pudimos cargar la información de esta consulta.');
+      setConsultaLoaded(false);
     } finally {
       setLoadingData(false);
     }
@@ -560,17 +546,18 @@ const HistoriaClinicaPublicaPage = () => {
     );
   }
 
-  if (!consultaId || error) {
+  if (!consultaLoaded || error) {
     return (
       <>
         <Head>
           <title>Error - Elíseos Box & Fitness</title>
+          <meta name="robots" content="noindex, nofollow" />
         </Head>
         <div className="min-h-screen bg-gray-50 flex items-center justify-center py-20">
           <div className="text-center bg-white p-8 rounded-2xl shadow-sm max-w-md">
             <FontAwesomeIcon icon={faFileText} className="mx-auto text-gray-300 mb-4 w-16 h-16" />
-            <h2 className="text-2xl font-bold text-gray-800 mb-2">Consulta no encontrada</h2>
-            <p className="text-gray-600">El enlace puede haber expirado o la consulta no existe.</p>
+            <h2 className="text-2xl font-bold text-gray-800 mb-2">Consulta no disponible</h2>
+            <p className="text-gray-600">{error || 'El enlace puede haber expirado, sido revocado o la consulta no existe.'}</p>
           </div>
         </div>
       </>

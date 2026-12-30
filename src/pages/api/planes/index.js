@@ -1,90 +1,37 @@
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth';
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requireIntegrationApiKey } from '../../../../lib/server/apiIntegrationAuth.js';
+import { applyNoStoreHeaders, handleApiError } from '../../../../lib/server/memberLookupAdmin.js';
+import { listPlanesIntegrationAdmin } from '../../../../lib/server/integrationReportsAdminService.js';
 
-/**
- * GET /api/planes
- * Lista todos los planes/paquetes disponibles
- * 
- * Headers:
- *   x-api-key: API key para autenticación
- * 
- * Response:
- *   {
- *     success: boolean,
- *     planes: Array<{
- *       id: string,
- *       nombre: string,
- *       descripcion: string,
- *       tipo: string ('grupal' | 'personalizado' | 'sesion'),
- *       precio: number,
- *       sesiones: number,
- *       duracion: string,
- *       imageUrl?: string,
- *       isActive: boolean,
- *       createdAt: timestamp,
- *       updatedAt: timestamp
- *     }>
- *   }
- */
-export default async function handler(req, res) {
-  // Solo permitir GET
-  if (req.method !== 'GET') {
-    return res.status(405).json({ 
-      success: false, 
-      error: 'Método no permitido. Use GET.' 
-    });
-  }
+export function createPlanesIndexHandler(deps = {}) {
+  const checkApiKey = deps.requireIntegrationApiKey || requireIntegrationApiKey;
+  const dbSvc = deps.adminDb || adminDb;
 
-  // Validar API Key (fail-closed)
-  if (!requireIntegrationApiKey(req, res)) {
-    return;
-  }
+  return async function handler(req, res) {
+    applyNoStoreHeaders(res);
 
-  try {
-    // Obtener todos los paquetes/planes
-    const planesRef = collection(db, 'packages');
-    const snapshot = await getDocs(planesRef);
-
-    const planes = [];
-    snapshot.forEach((doc) => {
-      const data = doc.data();
-      
-      // Convertir timestamps a strings para serialización JSON
-      planes.push({
-        id: doc.id,
-        nombre: data.nombre || '',
-        descripcion: data.descripcion || '',
-        tipo: data.tipo || 'grupal',
-        precio: data.precio || 0,
-        sesiones: data.sesiones || 0,
-        duracion: data.duracion || '30 días',
-        imageUrl: data.imageUrl || null,
-        isActive: data.isActive !== false, // Por defecto true
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || null,
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString() || null,
+    if (req.method !== 'GET') {
+      return res.status(405).json({
+        success: false,
+        error: 'Método no permitido. Use GET.',
       });
-    });
+    }
 
-    // Ordenar por nombre en JavaScript
-    planes.sort((a, b) => {
-      const nombreA = (a.nombre || '').toLowerCase();
-      const nombreB = (b.nombre || '').toLowerCase();
-      return nombreA.localeCompare(nombreB);
-    });
+    if (!checkApiKey(req, res)) {
+      return;
+    }
 
-    return res.status(200).json({
-      success: true,
-      planes,
-      total: planes.length
-    });
-
-  } catch (error) {
-    console.error('Error fetching planes:', error);
-    return res.status(500).json({
-      success: false,
-      error: 'Error al obtener los planes',
-      details: error.message
-    });
-  }
+    try {
+      const planes = await listPlanesIntegrationAdmin(dbSvc);
+      return res.status(200).json({
+        success: true,
+        planes,
+        total: planes.length,
+      });
+    } catch (error) {
+      return handleApiError(res, error, 'Error fetching planes', 'Error al obtener los planes');
+    }
+  };
 }
+
+export default createPlanesIndexHandler();

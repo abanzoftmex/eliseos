@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/router';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { 
   faTimes, 
@@ -16,13 +17,13 @@ import {
   faBuilding,
   faChartLine
 } from '@fortawesome/free-solid-svg-icons';
-import { db, storage } from '../../lib/firebase';
-import { collection, addDoc, doc, updateDoc } from 'firebase/firestore';
+import { storage } from '../../lib/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { showErrorToast } from '../utils/toast';
+import { showErrorToast, showWarningToast } from '../utils/toast';
 import { confirmDialog } from '../utils/dialogs';
 
 const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, mode = 'create' }) => {
+  const router = useRouter();
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -161,8 +162,18 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
 
 
 
-  // Save complete professional to Firestore
+  // Save professional via server-side API (no direct Firestore writes)
   const saveProfessional = async () => {
+    if (mode !== 'edit' || !profesional?.id) {
+      showWarningToast(
+        'El alta de nuevo personal requiere cuenta de acceso y permisos. Redirigiendo a /directorio/nuevo.'
+      );
+      resetForm();
+      onClose();
+      router.push('/directorio/nuevo');
+      return;
+    }
+
     try {
       setLoading(true);
       
@@ -172,14 +183,13 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
         photoURL = await uploadImageToStorage(formData.fotoFile);
       }
       
-      // Clean data for Firestore (ensure no undefined values)
       const professionalData = {
         foto: photoURL || '',
         nombre: formData.nombre || '',
         apellidoPaterno: formData.apellidoPaterno || '',
         apellidoMaterno: formData.apellidoMaterno || '',
         puesto: formData.puesto || '',
-        ocupacion: formData.puesto || '', // Alias para compatibilidad
+        ocupacion: formData.puesto || '',
         abreviaturaEstudio: formData.abreviaturaEstudio || '',
         email: formData.email || '',
         telefono: formData.telefonoContacto || '',
@@ -190,22 +200,20 @@ const DirectorioFormModal = ({ isOpen, onClose, onSuccess, profesional = null, m
         tipo: formData.tipo || 'Médico',
         status: formData.status || 'active',
         observaciones: formData.observaciones || '',
-        updatedAt: new Date().toISOString()
       };
 
-      if (mode === 'edit' && profesional?.id) {
-        // Update existing professional
-        const professionalRef = doc(db, 'directorio', profesional.id);
-        await updateDoc(professionalRef, professionalData);
-        console.log('Professional updated with ID:', profesional.id);
-        setSuccessMessage('Profesional actualizado exitosamente ✅');
-      } else {
-        // Create new professional
-        professionalData.createdAt = new Date().toISOString();
-        const docRef = await addDoc(collection(db, 'directorio'), professionalData);
-        console.log('Professional saved with ID:', docRef.id);
-        setSuccessMessage('Profesional guardado exitosamente ✅');
+      const response = await fetch(`/api/directorio/${encodeURIComponent(profesional.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(professionalData),
+      });
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || result.success === false) {
+        throw new Error(result.error || 'No se pudo actualizar el profesional.');
       }
+
+      setSuccessMessage('Profesional actualizado exitosamente');
       
       setTimeout(() => {
         setSuccessMessage('');

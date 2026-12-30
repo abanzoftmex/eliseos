@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import {
   ALL_PERMISSION_IDS,
   PERMISSIONS_BY_ID,
+  MASTER_ONLY_DELEGATION_IDS,
 } from '../../lib/permissions/catalog.js';
 import {
   PERMISSION_TEMPLATES,
@@ -162,13 +163,59 @@ await test('Resolver: fail-closed para usuario inactivo o sin permisos/rol', () 
   assert.equal(getRequiredPermissionsForRoute('/login'), null);
 });
 
-await test('Delegación: no-MASTER no puede otorgar permisos reservados a MASTER', () => {
-  const res = validatePermissionDelegation({
+await test('Delegación: administrador_operativo excluye MASTER_ONLY_DELEGATION_IDS y no-MASTER no puede delegar permisos que no posee', () => {
+  const adminOpPerms = getTemplatePermissions('administrador_operativo');
+  for (const restrictedId of MASTER_ONLY_DELEGATION_IDS) {
+    assert.equal(
+      adminOpPerms[restrictedId],
+      undefined,
+      `administrador_operativo NO debe incluir ${restrictedId}`
+    );
+  }
+
+  const resMasterOnly = validatePermissionDelegation({
     actorIsMaster: false,
+    actorUid: 'admin_1',
+    targetUid: 'staff_1',
+    actorPermissions: adminOpPerms,
     previousPermissions: {},
     nextPermissions: { 'configuracion.users.manage': true },
   });
-  assert.equal(res.allowed, false);
+  assert.equal(resMasterOnly.allowed, false);
+  assert.equal(resMasterOnly.code, 'master_only_permission');
+
+  const resExceeds = validatePermissionDelegation({
+    actorIsMaster: false,
+    actorUid: 'coach_1',
+    targetUid: 'staff_1',
+    actorPermissions: { 'clientes.view': true },
+    previousPermissions: {},
+    nextPermissions: { 'clientes.view': true, 'finanzas.movimientos.delete': true },
+  });
+  assert.equal(resExceeds.allowed, false);
+  assert.equal(resExceeds.code, 'exceeds_actor_permissions');
+
+  const resSelf = validatePermissionDelegation({
+    actorIsMaster: false,
+    actorUid: 'same_uid',
+    targetUid: 'same_uid',
+    actorPermissions: { 'clientes.view': true },
+    previousPermissions: {},
+    nextPermissions: { 'clientes.view': true },
+  });
+  assert.equal(resSelf.allowed, false);
+  assert.equal(resSelf.code, 'self_modification_forbidden');
+
+  const resSubsetAllowed = validatePermissionDelegation({
+    actorIsMaster: false,
+    actorUid: 'admin_1',
+    targetUid: 'staff_1',
+    actorPermissions: { 'clientes.view': true, 'clientes.edit': true },
+    previousPermissions: {},
+    nextPermissions: { 'clientes.view': true },
+    requireMasterOnly: false,
+  });
+  assert.equal(resSubsetAllowed.allowed, true);
 });
 
 // 4. Contraseñas personalizadas

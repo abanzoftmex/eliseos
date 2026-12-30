@@ -1,54 +1,44 @@
-import { db } from '../../../../lib/firebase';
-import { collection, query, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
-import { requireAuth } from '../../../../lib/server/requirePermission';
+import { adminDb } from '../../../core/firebase/admin.js';
+import { requirePermission } from '../../../../lib/server/requirePermission.js';
+import {
+  applyShareSecurityHeaders,
+  revokeClinicalShareLinks,
+} from '../../../../lib/server/clinicalShareLinks.js';
 
 /**
- * API para eliminar URLs cortas
+ * API para revocar enlaces clínicos compartidos (sin eliminar el historial clínico)
  * DELETE /api/s/delete
  * Body: { consultaId: string }
- * Returns: { success: boolean, message: string }
+ * Returns: { success: boolean, message: string, revokedCount: number }
  */
+export function createShortUrlDeleteHandler(deps = {}) {
+  const getAdminDb = () => deps.adminDb || adminDb;
+  const checkPermission = deps.requirePermission || requirePermission;
 
-export default async function handler(req, res) {
-  // Solo permitir DELETE
-  if (req.method !== 'DELETE') {
-    return res.status(405).json({ error: 'Método no permitido' });
-  }
+  return async function handler(req, res) {
+    applyShareSecurityHeaders(res);
 
-  const actor = await requireAuth(req, res);
-  if (!actor) return;
-
-  try {
-    const { consultaId } = req.body;
-
-    if (!consultaId) {
-      return res.status(400).json({ error: 'Se requiere consultaId' });
+    if (req.method !== 'DELETE') {
+      return res.status(405).json({ error: 'Método no permitido' });
     }
 
-    // Buscar el documento de shortUrl para esta consulta
-    const shortUrlsRef = collection(db, 'shortUrls');
-    const existingQuery = query(shortUrlsRef, where('consultaId', '==', consultaId));
-    const existingDocs = await getDocs(existingQuery);
+    const actor = await checkPermission(req, res, 'clientes.clinical.edit');
+    if (!actor) return;
 
-    if (existingDocs.empty) {
-      return res.status(404).json({ error: 'No se encontró un link compartido para esta consulta' });
+    const dbSvc = getAdminDb();
+    if (!dbSvc) {
+      return res.status(500).json({ error: 'Servicio de base de datos no disponible.' });
     }
 
-    // Eliminar todos los documentos encontrados (normalmente solo hay uno)
-    const deletePromises = existingDocs.docs.map(docSnapshot => 
-      deleteDoc(doc(db, 'shortUrls', docSnapshot.id))
-    );
-    
-    await Promise.all(deletePromises);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Link eliminado correctamente',
-      deletedCount: existingDocs.docs.length
-    });
-
-  } catch (error) {
-    console.error('Error eliminando URL corta:', error);
-    return res.status(500).json({ error: 'Error interno del servidor' });
-  }
+    try {
+      const { consultaId } = req.body || {};
+      const result = await revokeClinicalShareLinks({ consultaId, actor }, dbSvc);
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Error revocando enlace clínico:', error?.message);
+      return res.status(500).json({ error: 'Error interno del servidor' });
+    }
+  };
 }
+
+export default createShortUrlDeleteHandler();

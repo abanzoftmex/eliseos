@@ -318,14 +318,26 @@ export default function NotasClinicasPage({ initialUser, initialNotas, rawClient
 }
 
 export async function getServerSideProps(context) {
+  const {
+    requirePageAuth,
+    buildSafeInternalBaseUrl,
+  } = await import('../../../../../lib/server/requirePageAuth');
+  const auth = await requirePageAuth(context, {
+    permission: 'clientes.clinical.view',
+  });
+  if (!auth.authorized) {
+    return auth.result;
+  }
+
   const { id } = context.params;
 
   try {
-    const host = context.req.headers.host;
-    const protocol = process.env.NODE_ENV === 'production' ? 'https' : 'http';
-    const baseUrl = `${protocol}://${host}`;
+    const baseUrl = buildSafeInternalBaseUrl(context.req);
+    const fetchHeaders = { cookie: auth.cookieHeader };
 
-    const userResponse = await fetch(`${baseUrl}/api/clientes/${id}`);
+    const userResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}`, {
+      headers: fetchHeaders,
+    });
     if (!userResponse.ok) {
       return { notFound: true };
     }
@@ -346,7 +358,9 @@ export async function getServerSideProps(context) {
       type: 'cliente'
     };
 
-    const notasResponse = await fetch(`${baseUrl}/api/clientes/${id}/notas-clinicas`);
+    const notasResponse = await fetch(`${baseUrl}/api/clientes/${encodeURIComponent(id)}/notas-clinicas`, {
+      headers: fetchHeaders,
+    });
     let initialNotas = [];
 
     if (notasResponse.ok) {
@@ -356,6 +370,8 @@ export async function getServerSideProps(context) {
 
     return {
       props: {
+        requireAuth: true,
+        requiredPermission: 'clientes.clinical.view',
         initialUser: user,
         rawCliente: cliente,
         initialNotas

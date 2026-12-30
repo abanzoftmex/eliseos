@@ -1,7 +1,7 @@
 /**
  * Endpoint: /api/auth/session
  * - POST: Intercambia un Firebase ID token válido por una Session Cookie HttpOnly firmada (`eliseos_session`).
- * - GET: Devuelve la sesión actual verificada y los permisos efectivos.
+ * - GET: Devuelve la sesión actual verificada y los permisos efectivos (limpia cookies obsoletas si falla).
  * - DELETE: Cierra la sesión limpiando la cookie HttpOnly y cookies heredadas.
  */
 
@@ -12,22 +12,29 @@ import {
   serializeCookie,
   buildClearSessionCookies,
   buildAuthenticatedUserFromClaims,
-  getAuthenticatedUser,
+  verifyServerSession,
+  hasAnyAuthRelatedCookie,
   sanitizeUserForClient,
 } from '../../../../lib/server/authSession';
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
   if (req.method === 'GET') {
-    const authUser = await getAuthenticatedUser(req);
-    if (!authUser) {
+    const session = await verifyServerSession(req);
+    if (!session.authenticated || !session.user) {
+      if (hasAnyAuthRelatedCookie(req)) {
+        res.setHeader('Set-Cookie', buildClearSessionCookies());
+      }
       return res.status(401).json({
         authenticated: false,
         user: null,
+        reason: session.reason,
       });
     }
     return res.status(200).json({
       authenticated: true,
-      user: sanitizeUserForClient(authUser),
+      user: sanitizeUserForClient(session.user),
     });
   }
 
@@ -87,5 +94,6 @@ export default async function handler(req, res) {
     }
   }
 
+  res.setHeader('Allow', 'GET, POST, DELETE');
   return res.status(405).json({ error: 'Método no permitido' });
 }
